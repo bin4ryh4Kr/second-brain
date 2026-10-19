@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  HTTPS is the default. Cleartext HTTP is allowed only for hosts that are
+  private by construction: Tailscale MagicDNS (*.ts.net), mDNS (*.local),
+  loopback and the emulator's alias for the host Mac (10.0.2.2).
+
+  Android's config cannot express IP ranges, so raw private IPs
+  (192.168.x.x, 10.x, 172.16-31.x, Tailscale's 100.64.0.0/10) and bare
+  MagicDNS short names are allowed by the base config, and HostPolicy.kt
+  rejects any http:// server URL whose host is not private before a request
+  is made. Public hosts must use https://.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">ts.net</domain>
+        <domain includeSubdomains="true">local</domain>
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">10.0.2.2</domain>
+    </domain-config>
+</network-security-config>

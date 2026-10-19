@@ -1,0 +1,23 @@
+[Unit]
+Description=Second Brain server
+After=network-online.target ollama.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=brain
+Group=brain
+EnvironmentFile=/etc/brain/brain.env
+ExecStart=/usr/local/bin/brain serve
+Restart=on-failure
+RestartSec=5
+
+# Hardening: the server only needs its vault directory.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/brain
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

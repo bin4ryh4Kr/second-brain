@@ -1,0 +1,7 @@
+.brain/
+*.db
+.DS_Store
+/server/brain
+/server/dist/
+/macos/.build/
+/macos/dist/

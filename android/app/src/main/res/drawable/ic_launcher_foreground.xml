@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A simple node graph: one shared memory, three linked notes. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:strokeColor="#B8A8FF"
+        android:strokeWidth="3"
+        android:pathData="M54,54 L36,38 M54,54 L74,40 M54,54 L52,76" />
+    <path android:fillColor="#FFFFFF" android:pathData="M54,54m-9,0a9,9 0,1 1,18 0a9,9 0,1 1,-18 0" />
+    <path android:fillColor="#B8A8FF" android:pathData="M36,38m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0" />
+    <path android:fillColor="#B8A8FF" android:pathData="M74,40m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0" />
+    <path android:fillColor="#B8A8FF" android:pathData="M52,76m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0" />
+</vector>
