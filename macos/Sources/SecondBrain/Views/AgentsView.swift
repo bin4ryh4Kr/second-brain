@@ -24,7 +24,9 @@ struct AgentsView: View {
 
             Group {
                 if let a = state.agents.first(where: { $0.path == selection }) {
-                    AgentEditor(agent: a).id(a.path + "\(a.lastRun)")
+                    // Keyed by path only: a finished run must not rebuild the
+                    // editor, which would throw away unsaved edits.
+                    AgentEditor(agent: a).id(a.path)
                 } else {
                     VStack(spacing: 14) {
                         IconTile(icon: "cpu", color: Neon.violet, size: 52)
@@ -91,10 +93,15 @@ struct AgentEditor: View {
                     }
                     Spacer()
                     Button {
-                        state.perform { try await state.api.runAgent(agent.path) }
-                    } label: { Label(agent.running ? "Running…" : "Run now", systemImage: "bolt.fill") }
+                        Task {
+                            // Run what's on screen, not the last saved version.
+                            if dirty { await save() }
+                            guard !dirty else { return } // save failed; the error is shown
+                            state.perform { try await state.api.runAgent(agent.path) }
+                        }
+                    } label: { Label(agent.running ? "Running…" : dirty ? "Save & run" : "Run now", systemImage: "bolt.fill") }
                         .buttonStyle(.neon(agentColor(agent.kind)))
-                        .disabled(agent.running || agent.error != nil)
+                        .disabled(agent.running || saving || (agent.error != nil && !dirty))
                 }
                 if let e = agent.error { Label(e, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
             }
@@ -169,6 +176,20 @@ struct AgentEditor: View {
             load()
             runs = (try? await state.api.runs(agent: agent.path)) ?? []
             dirty = false
+        }
+        .onChange(of: agent.lastRun) {
+            // A run finished: show it, and pick up server-side changes unless
+            // the user is in the middle of editing.
+            let editing = dirty
+            if !editing { load() }
+            Task {
+                runs = (try? await state.api.runs(agent: agent.path)) ?? []
+                if !editing { dirty = false }
+            }
+        }
+        .onDisappear {
+            // Switching agents or leaving the screen keeps what was typed.
+            if dirty { Task { await save() } }
         }
     }
 
