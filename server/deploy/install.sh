@@ -7,6 +7,11 @@
 #     --with-vision      pull a vision model so photos get described (~3.3 GB)
 #     --with-whisper     build whisper.cpp + ffmpeg so voice memos get transcribed
 #     --whisper-model=M  tiny | base (default, 148 MB) | small (488 MB) | medium (1.5 GB)
+#     --with-https       make a private certificate for this server's names/IPs and serve
+#                        HTTPS on port 7443 too (the web app needs it for notifications,
+#                        voice memos and installing to the home screen)
+#     --https-names=a,b  names/IPs for the certificate (default: detected, incl. NetBird/Tailscale)
+#     --agent-model=M    also pull a small model for background work (e.g. qwen3:1.7b)
 # Re-running keeps your existing /etc/brain/brain.env (and token) and vault.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -14,6 +19,7 @@ cd "$(dirname "$0")"
 [ "$(id -u)" = 0 ] || { echo "run with sudo"; exit 1; }
 
 LAPTOP=0; WITH_OLLAMA=0; WITH_VISION=0; WITH_WHISPER=0; WHISPER_MODEL=base
+WITH_HTTPS=0; HTTPS_NAMES=""; AGENT_MODEL=""
 VISION_MODEL=qwen3-vl:4b
 WHISPER_VERSION=1.9.5
 for arg in "$@"; do
@@ -23,6 +29,9 @@ for arg in "$@"; do
     --with-vision) WITH_VISION=1 ;;
     --with-whisper) WITH_WHISPER=1 ;;
     --whisper-model=*) WITH_WHISPER=1; WHISPER_MODEL="${arg#*=}" ;;
+    --with-https) WITH_HTTPS=1 ;;
+    --https-names=*) WITH_HTTPS=1; HTTPS_NAMES="${arg#*=}" ;;
+    --agent-model=*) AGENT_MODEL="${arg#*=}" ;;
     *) echo "unknown option $arg"; exit 1 ;;
   esac
 done
@@ -52,6 +61,13 @@ case "$(uname -m)" in
 esac
 BIN="brain-linux-$ARCH"
 [ -f "$BIN" ] || { echo "missing $BIN next to this script"; exit 1; }
+
+# git keeps the nightly backups; poppler-utils reads PDFs. A broken
+# third-party PPA makes apt-get update fail even though Ubuntu's own
+# repositories are fine, so warn and carry on.
+echo "› installing git and poppler-utils"
+apt-get update -qq || echo "! apt-get update reported errors (often an outdated PPA in /etc/apt/sources.list.d); continuing"
+DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git poppler-utils ca-certificates curl >/dev/null
 
 echo "› installing /usr/local/bin/brain"
 install -m 0755 "$BIN" /usr/local/bin/brain
@@ -142,11 +158,7 @@ fi
 
 if [ "$WITH_WHISPER" = 1 ]; then
   echo "› installing ffmpeg and build tools"
-  # A broken third-party PPA makes apt-get update fail even though Ubuntu's
-  # own repositories are fine, so warn and carry on; the install below fails
-  # loudly if the packages really can't be found.
-  apt-get update -qq || echo "! apt-get update reported errors (often an outdated PPA in /etc/apt/sources.list.d); continuing"
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ffmpeg build-essential cmake git ca-certificates curl >/dev/null
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ffmpeg build-essential cmake >/dev/null
   if [ "$(whisper-cli --version 2>&1 | grep -o '[0-9]*\.[0-9]*\.[0-9]*' | head -1)" != "$WHISPER_VERSION" ]; then
     echo "› building whisper.cpp $WHISPER_VERSION (a few minutes)"
     SRC=$(mktemp -d)
@@ -170,6 +182,34 @@ if [ "$WITH_WHISPER" = 1 ]; then
   set_env BRAIN_WHISPER /usr/local/bin/whisper-cli
   set_env BRAIN_WHISPER_MODEL "$MODEL_FILE"
   grep -q '^BRAIN_WHISPER_LANG=' /etc/brain/brain.env || set_env BRAIN_WHISPER_LANG auto
+fi
+
+if [ -n "$AGENT_MODEL" ]; then
+  if command -v ollama >/dev/null 2>&1; then
+    echo "› pulling $AGENT_MODEL for background work (pick it in Settings → AI models)"
+    ollama pull "$AGENT_MODEL"
+  else
+    echo "! --agent-model needs Ollama on this machine, skipping"
+  fi
+fi
+
+if [ "$WITH_HTTPS" = 1 ]; then
+  if [ -z "$HTTPS_NAMES" ]; then
+    # Every name and address a device might use: host names, all IPs
+    # (NetBird/Tailscale included) and the mesh VPN's DNS name.
+    HTTPS_NAMES="$(hostname),$(hostname -f 2>/dev/null || true),localhost,127.0.0.1,$(hostname -I | tr ' ' ',')"
+    NB=$(netbird status 2>/dev/null | awk '/^FQDN:/{print $2}' || true)
+    TS=$(tailscale status --json 2>/dev/null | grep -Po '"DNSName":\s*"\K[^"]+' | head -1 | sed 's/\.$//' || true)
+    HTTPS_NAMES="$HTTPS_NAMES,$NB,$TS"
+  fi
+  NAMES=$(echo "$HTTPS_NAMES" | tr ',' '\n' | sed '/^$/d' | sort -u | tr '\n' ' ')
+  echo "› making the HTTPS certificate for: $NAMES"
+  # shellcheck disable=SC2086
+  /usr/local/bin/brain tls --dir /etc/brain/tls $NAMES
+  chown root:brain /etc/brain/tls /etc/brain/tls/server.key
+  chmod 0750 /etc/brain/tls; chmod 0640 /etc/brain/tls/server.key; chmod 0600 /etc/brain/tls/ca.key
+  set_env BRAIN_TLS_DIR /etc/brain/tls
+  grep -q '^BRAIN_TLS_ADDR=' /etc/brain/brain.env || set_env BRAIN_TLS_ADDR 0.0.0.0:7443
 fi
 
 install -m 0644 brain.service /etc/systemd/system/brain.service
@@ -198,8 +238,15 @@ if ! command -v ollama >/dev/null 2>&1 && grep -q '^OLLAMA_URL=http://127.0.0.1'
   echo "! Ollama isn't installed here. Re-run with --with-ollama, or set OLLAMA_URL"
   echo "  in /etc/brain/brain.env to another machine's Ollama."
 fi
+IP=$(hostname -I | tr ' ' '\n' | grep -m1 '^100\.' || hostname -I | awk '{print $1}')
 echo
-echo "API token (paste into the Mac app → Settings → Remote server):"
+echo "Web app:  http://$IP:7777   (open it on any device; paste the API token)"
+if grep -q '^BRAIN_TLS_DIR=.' /etc/brain/brain.env; then
+  echo "          https://$IP:7443  after installing the certificate from http://$IP:7777/ca.crt"
+  echo "          (mesh VPN: allow TCP 7443 as well as 7777 in its access policy)"
+fi
+echo
+echo "API token (paste into the web app or Mac/Android app → Settings):"
 echo "  sudo grep BRAIN_TOKEN /etc/brain/brain.env"
 echo
 echo "Terminal app:  BRAIN_TOKEN=\$(sudo grep -Po '(?<=BRAIN_TOKEN=).*' /etc/brain/brain.env) brain tui"

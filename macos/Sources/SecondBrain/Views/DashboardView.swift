@@ -84,10 +84,10 @@ struct DashboardView: View {
                     .buttonStyle(.neon(Neon.violet))
                 if let oracle = state.agents.first(where: { $0.kind == "research" && $0.enabled != false }) {
                     Button { state.perform { try await state.api.runAgent(oracle.path) } } label: {
-                        Label(oracle.running ? "\(oracle.name) running…" : "Run \(oracle.name)", systemImage: "bolt.fill")
+                        Label(oracle.running ? "\(oracle.name) running…" : oracle.queued == true ? "\(oracle.name) queued…" : "Run \(oracle.name)", systemImage: "bolt.fill")
                     }
                     .buttonStyle(.neon(Neon.cyan))
-                    .disabled(oracle.running)
+                    .disabled(oracle.busy)
                 }
                 Spacer()
                 Button { showPalette = true } label: { Label("⌘K", systemImage: "command") }
@@ -287,7 +287,7 @@ struct RunRows: View {
 
 struct StatusDot: View {
     var status: String
-    static func color(_ s: String) -> Color { s == "ok" ? Neon.lime : s == "running" ? Neon.cyan : Neon.red }
+    static func color(_ s: String) -> Color { s == "ok" ? Neon.lime : s == "running" ? Neon.cyan : s == "queued" ? Neon.amber : Neon.red }
     var body: some View {
         Group {
             if status == "running" { Pulse(color: Neon.cyan) }

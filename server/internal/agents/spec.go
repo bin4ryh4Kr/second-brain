@@ -21,6 +21,7 @@ const (
 	Research Kind = "research" // pull RSS/Atom feeds, summarize new items into notes
 	Muse     Kind = "muse"     // read recent notes, propose ideas
 	Prompt   Kind = "prompt"   // run instructions over notes found by a search query
+	Briefing Kind = "briefing" // morning summary: new notes, email, inbox, tasks
 )
 
 type Spec struct {
@@ -30,6 +31,7 @@ type Spec struct {
 	Enabled      bool          `json:"enabled"`
 	Every        time.Duration `json:"-"`
 	EveryText    string        `json:"every"`
+	At           string        `json:"at,omitempty"` // "07:00": run daily at this local time instead of every N
 	Sources      []string      `json:"sources,omitempty"`
 	MaxItems     int           `json:"max_items,omitempty"`
 	Output       string        `json:"output"`
@@ -55,9 +57,9 @@ func FromNote(n *vault.Note) (*Spec, error) {
 		s.Enabled = v
 	}
 	switch s.Kind {
-	case Research, Muse, Prompt:
+	case Research, Muse, Prompt, Briefing:
 	case "":
-		return nil, fmt.Errorf("%s: missing 'kind' (research, muse or prompt)", n.Path)
+		return nil, fmt.Errorf("%s: missing 'kind' (research, muse, prompt or briefing)", n.Path)
 	default:
 		return nil, fmt.Errorf("%s: unknown kind %q", n.Path, s.Kind)
 	}
@@ -65,6 +67,13 @@ func FromNote(n *vault.Note) (*Spec, error) {
 	s.EveryText = orDefault(str(m["every"]), "6h")
 	if s.Every, err = ParseDuration(s.EveryText); err != nil {
 		return nil, fmt.Errorf("%s: every: %w", n.Path, err)
+	}
+	if s.At = str(m["at"]); s.At != "" {
+		if _, err := time.Parse("15:04", s.At); err != nil {
+			return nil, fmt.Errorf("%s: at: use a 24-hour time like 07:00", n.Path)
+		}
+		s.EveryText = "daily"
+		s.Every = 24 * time.Hour
 	}
 	s.LookbackText = orDefault(str(m["lookback"]), "7d")
 	if s.Lookback, err = ParseDuration(s.LookbackText); err != nil {
@@ -78,12 +87,34 @@ func FromNote(n *vault.Note) (*Spec, error) {
 		}
 	}
 	if s.Output == "" {
-		s.Output = map[Kind]string{Research: "feed", Muse: "ideas", Prompt: "reports"}[s.Kind]
+		s.Output = map[Kind]string{Research: "feed", Muse: "ideas", Prompt: "reports", Briefing: "daily"}[s.Kind]
 	}
 	if s.Kind == Research && len(s.Sources) == 0 {
 		return nil, fmt.Errorf("%s: research agents need 'sources' (RSS/Atom URLs)", n.Path)
 	}
 	return s, nil
+}
+
+// Next is when an agent that last ran at last (unix seconds, 0 = never)
+// runs again. Agents with "at" run once a day at that local time; the
+// others run every Every, and right away if they never ran.
+func (s *Spec) Next(last int64, now time.Time) int64 {
+	if s.At == "" {
+		if last == 0 {
+			return now.Unix()
+		}
+		return last + int64(s.Every.Seconds())
+	}
+	t, _ := time.Parse("15:04", s.At)
+	from := now
+	if last > 0 {
+		from = time.Unix(last, 0)
+	}
+	next := time.Date(from.Year(), from.Month(), from.Day(), t.Hour(), t.Minute(), 0, 0, now.Location())
+	if !next.After(from) {
+		next = next.AddDate(0, 0, 1)
+	}
+	return next.Unix()
 }
 
 // ParseDuration accepts Go durations plus "d"/"w" units and the words

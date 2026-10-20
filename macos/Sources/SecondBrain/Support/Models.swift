@@ -158,9 +158,11 @@ struct AgentInfo: Codable, Identifiable, Hashable {
     var lastRun: Int64
     var nextRun: Int64
     var running: Bool
+    var queued: Bool? // waiting for another agent to finish (servers ≥ 0.2.1)
+    var busy: Bool { running || queued == true }
     var id: String { path }
     enum CodingKeys: String, CodingKey {
-        case name, path, kind, enabled, every, sources, output, query, lookback, instructions, error, running
+        case name, path, kind, enabled, every, sources, output, query, lookback, instructions, error, running, queued
         case maxItems = "max_items", lastRun = "last_run", nextRun = "next_run"
     }
 }
@@ -242,4 +244,41 @@ extension Date {
 
 func relative(_ unix: Int64) -> String {
     unix == 0 ? "never" : Date(timeIntervalSince1970: TimeInterval(unix)).relative
+}
+
+// MARK: 0.3: themes and inbox triage
+
+struct ThemeInfo: Codable, Identifiable, Hashable {
+    var id: String
+    var name: String
+    var dark: Bool
+    var glow: Bool
+    var shape: String
+    var colors: [String: String]
+}
+
+struct ThemesResponse: Codable {
+    var current: String
+    var themes: [ThemeInfo]
+}
+
+struct Suggestion: Codable, Hashable {
+    var folder: String
+    var tags: [String]?
+    var title: String?
+}
+
+struct InboxItem: Codable, Identifiable, Hashable {
+    var path: String
+    var title: String
+    var preview: String
+    var modified: Int64
+    var suggestion: Suggestion?
+    var pending: Bool
+    var id: String { path }
+}
+
+struct InboxResponse: Codable {
+    var items: [InboxItem]
+    var folders: [String]
 }

@@ -13,6 +13,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -27,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,14 +47,15 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NotesScreen(onOpen: (String) -> Unit, onSettings: () -> Unit) {
+fun NotesScreen(onOpen: (String) -> Unit, onSettings: () -> Unit, onSearch: () -> Unit = {}) {
     val api = LocalContext.current.brain.api
+    val live by LocalContext.current.brain.live.tick.collectAsState()
     var notes by remember { mutableStateOf<Load<List<NoteSummary>>>(Load.Loading) }
     var folder by rememberSaveable { mutableStateOf("") }
     var refreshing by remember { mutableStateOf(false) }
     var reload by remember { mutableStateOf(0) }
 
-    LaunchedEffect(reload) {
+    LaunchedEffect(reload, live) {
         notes = runCatching { api.notes() }.fold({ Load.Ok(it) }, { Load.Failed(it.friendly()) })
         refreshing = false
     }
@@ -61,7 +64,10 @@ fun NotesScreen(onOpen: (String) -> Unit, onSettings: () -> Unit) {
         TopAppBar(
             colors = neonBarColors(),
             title = { Text("NOTES") },
-            actions = { IconButton(onClick = onSettings) { Icon(Icons.Outlined.Settings, "Settings") } },
+            actions = {
+                IconButton(onClick = onSearch) { Icon(Icons.Outlined.Search, "Search") }
+                IconButton(onClick = onSettings) { Icon(Icons.Outlined.Settings, "Settings") }
+            },
         )
     }) { padding ->
         Column(Modifier.padding(padding)) {
@@ -95,12 +101,13 @@ fun NotesScreen(onOpen: (String) -> Unit, onSettings: () -> Unit) {
 @Composable
 fun NoteScreen(path: String, onOpen: (String) -> Unit, onBack: () -> Unit) {
     val api = LocalContext.current.brain.api
+    val live by LocalContext.current.brain.live.tick.collectAsState()
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var state by remember(path) { mutableStateOf<Load<NoteResponse>>(Load.Loading) }
     var reload by remember { mutableStateOf(0) }
 
-    LaunchedEffect(path, reload) {
+    LaunchedEffect(path, reload, live) {
         state = runCatching { api.note(path) }.fold({ Load.Ok(it) }, { Load.Failed(it.friendly()) })
     }
 

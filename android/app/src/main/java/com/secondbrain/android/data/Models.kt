@@ -102,7 +102,7 @@ data class Run(
     val agent: String = "",
     val started: Long = 0,
     val finished: Long = 0,
-    val status: String = "", // running | ok | error
+    val status: String = "", // queued | running | ok | error
     val message: String = "",
     val outputs: List<String> = emptyList(),
 )
@@ -133,6 +133,8 @@ data class Agent(
     @SerialName("last_run") val lastRun: Long = 0,
     @SerialName("next_run") val nextRun: Long = 0,
     val running: Boolean = false,
+    /** Waiting for another agent to finish (servers ≥ 0.2.1). */
+    val queued: Boolean = false,
 )
 
 @Serializable
@@ -151,3 +153,49 @@ data class ChatChunk(
     val saved: String? = null,
     val error: String? = null,
 )
+
+// ---- 0.3: themes, inbox triage, live events
+
+@Serializable
+data class ThemeInfo(
+    val id: String = "",
+    val name: String = "",
+    val dark: Boolean = true,
+    val glow: Boolean = false,
+    val shape: String = "rounded",
+    val colors: Map<String, String> = emptyMap(),
+)
+
+@Serializable
+data class ThemesResponse(val current: String = "neon", val themes: List<ThemeInfo> = emptyList())
+
+@Serializable
+data class Suggestion(val folder: String = "", val tags: List<String> = emptyList(), val title: String = "")
+
+@Serializable
+data class InboxItem(
+    val path: String = "",
+    val title: String = "",
+    val preview: String = "",
+    val modified: Long = 0,
+    val suggestion: Suggestion? = null,
+    val pending: Boolean = false,
+)
+
+@Serializable
+data class InboxResponse(val items: List<InboxItem> = emptyList(), val folders: List<String> = emptyList())
+
+@Serializable
+internal data class FileBody(val path: String, val folder: String, val tags: List<String>, val title: String)
+
+@Serializable
+internal data class ThemeBody(val theme: String)
+
+@Serializable
+internal data class PathBody(val path: String = "")
+
+@Serializable
+internal data class PairBody(val code: String)
+
+@Serializable
+internal data class PairToken(val token: String = "")

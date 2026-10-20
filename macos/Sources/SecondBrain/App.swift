@@ -39,16 +39,14 @@ struct SecondBrainApp: App {
         .menuBarExtraStyle(.window)
 
         Settings {
-            SettingsView().environment(state).frame(width: 540).preferredColorScheme(.dark)
+            SettingsView().environment(state).frame(width: 540)
+                .id(state.themeID).preferredColorScheme(Neon.palette.dark ? .dark : .light)
         }
     }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var state: AppState?
-    func applicationWillTerminate(_ notification: Notification) {
-        MainActor.assumeIsolated { state?.server.stop() }
-    }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 }
 

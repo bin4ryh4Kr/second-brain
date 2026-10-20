@@ -51,7 +51,7 @@ struct AgentsView: View {
         .task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(5))
-                if state.agents.contains(where: \.running) { await state.refresh() }
+                if state.agents.contains(where: \.busy) { await state.refresh() }
             }
         }
     }
@@ -99,9 +99,9 @@ struct AgentEditor: View {
                             guard !dirty else { return } // save failed; the error is shown
                             state.perform { try await state.api.runAgent(agent.path) }
                         }
-                    } label: { Label(agent.running ? "Running…" : dirty ? "Save & run" : "Run now", systemImage: "bolt.fill") }
+                    } label: { Label(agent.running ? "Running…" : agent.queued == true ? "Queued…" : dirty ? "Save & run" : "Run now", systemImage: "bolt.fill") }
                         .buttonStyle(.neon(agentColor(agent.kind)))
-                        .disabled(agent.running || saving || (agent.error != nil && !dirty))
+                        .disabled(agent.busy || saving || (agent.error != nil && !dirty))
                 }
                 if let e = agent.error { Label(e, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
             }
@@ -297,6 +297,7 @@ struct AgentCard: View {
                 Group {
                     if let e = agent.error { Text(e).foregroundStyle(Neon.red) }
                     else if agent.running { Text("RUNNING…").foregroundStyle(Neon.lime) }
+                    else if agent.queued == true { Text("QUEUED · waits for the running agent").foregroundStyle(Neon.amber) }
                     else if agent.enabled == false { Text("PAUSED").foregroundStyle(Neon.faint) }
                     else { Text("every \(agent.every ?? "?") · last \(relative(agent.lastRun))") }
                 }

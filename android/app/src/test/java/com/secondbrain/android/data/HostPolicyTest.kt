@@ -24,3 +24,25 @@ class HostPolicyTest {
         assertTrue(HostPolicy.check("not a url").isFailure)
     }
 }
+
+class TokenTest {
+    private val t = "5505" + "a".repeat(56) + "13c6"
+
+    @org.junit.Test fun cleansPastedTokens() {
+        org.junit.Assert.assertEquals(t, cleanToken(t))
+        org.junit.Assert.assertEquals(t, cleanToken("BRAIN_TOKEN=$t\n"))
+        org.junit.Assert.assertEquals(t, cleanToken(" ​$t ‎ "))
+        org.junit.Assert.assertTrue(tokenFingerprint(t).startsWith("64 characters · 5505…13c6 · check "))
+        // One changed character in the middle changes the check.
+        org.junit.Assert.assertNotEquals(tokenCheck(t), tokenCheck(t.replaceRange(30, 31, "b")))
+        org.junit.Assert.assertEquals("2cf24d", tokenCheck("hello"))
+    }
+
+    @org.junit.Test fun readsPairingCodes() {
+        val c = parsePairing("secondbrain://pair?url=http%3A%2F%2F100.102.37.152%3A7777&token=$t")
+        org.junit.Assert.assertEquals(ServerConfig("http://100.102.37.152:7777", t), c)
+        org.junit.Assert.assertNull(parsePairing("https://example.com/?url=http://x&token=$t"))
+        org.junit.Assert.assertNull(parsePairing("secondbrain://pair?url=javascript:alert(1)&token=$t"))
+        org.junit.Assert.assertNull(parsePairing("not a code"))
+    }
+}

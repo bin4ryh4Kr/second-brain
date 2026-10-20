@@ -72,3 +72,27 @@ func TestFetchFeedRSSAndAtom(t *testing.T) {
 		t.Fatalf("atom: %+v %v", items, err)
 	}
 }
+
+func TestNextRunAt(t *testing.T) {
+	loc := time.Local
+	s := &Spec{At: "07:00", Every: 24 * time.Hour}
+	now := time.Date(2026, 10, 19, 9, 30, 0, 0, loc)
+	// Never ran, past 07:00 today → tomorrow 07:00.
+	if got := time.Unix(s.Next(0, now), 0); !got.Equal(time.Date(2026, 10, 20, 7, 0, 0, 0, loc)) {
+		t.Fatalf("first run: %v", got)
+	}
+	// Ran yesterday at 07:00 → today 07:00 (already due).
+	last := time.Date(2026, 10, 18, 7, 0, 5, 0, loc).Unix()
+	if got := time.Unix(s.Next(last, now), 0); !got.Equal(time.Date(2026, 10, 19, 7, 0, 0, 0, loc)) {
+		t.Fatalf("daily: %v", got)
+	}
+	// Run by hand at 06:00 → still today 07:00.
+	early := time.Date(2026, 10, 19, 6, 0, 0, 0, loc).Unix()
+	if got := time.Unix(s.Next(early, now), 0); !got.Equal(time.Date(2026, 10, 19, 7, 0, 0, 0, loc)) {
+		t.Fatalf("after a manual run: %v", got)
+	}
+	every := &Spec{Every: 2 * time.Hour}
+	if every.Next(0, now) != now.Unix() || every.Next(100, now) != 100+7200 {
+		t.Fatal("interval agents")
+	}
+}

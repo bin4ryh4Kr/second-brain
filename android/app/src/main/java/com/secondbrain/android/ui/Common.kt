@@ -32,7 +32,7 @@ sealed interface Load<out T> {
 }
 
 fun Throwable.friendly(): String = when (this) {
-    is java.net.ConnectException -> "Can't reach the brain server — is it running, and is Tailscale up?"
+    is java.net.ConnectException -> "Can't reach the brain server — is it running, and is your VPN (NetBird/Tailscale) connected?"
     is java.net.SocketTimeoutException -> "The brain server timed out"
     is java.net.UnknownHostException -> "Unknown host: $message"
     else -> message ?: toString()

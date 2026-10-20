@@ -26,17 +26,23 @@ type Run struct {
 	Agent    string   `json:"agent"`
 	Started  int64    `json:"started"`
 	Finished int64    `json:"finished"`
-	Status   string   `json:"status"` // running | ok | error
+	Status   string   `json:"status"` // queued | running | ok | error
 	Message  string   `json:"message"`
 	Outputs  []string `json:"outputs"`
 }
 
+// StartRun records a run waiting for its turn; BeginRun marks it running.
 func (ix *Index) StartRun(agent string) (int64, error) {
-	res, err := ix.db.Exec(`INSERT INTO runs(agent, started, status) VALUES(?,?, 'running')`, agent, time.Now().Unix())
+	res, err := ix.db.Exec(`INSERT INTO runs(agent, started, status) VALUES(?,?, 'queued')`, agent, time.Now().Unix())
 	if err != nil {
 		return 0, err
 	}
 	return res.LastInsertId()
+}
+
+// BeginRun marks a queued run as running, from now.
+func (ix *Index) BeginRun(id int64) {
+	ix.db.Exec(`UPDATE runs SET status = 'running', started = ? WHERE id = ?`, time.Now().Unix(), id)
 }
 
 func (ix *Index) FinishRun(id int64, status, message string, outputs []string) error {
@@ -49,10 +55,10 @@ func (ix *Index) FinishRun(id int64, status, message string, outputs []string) e
 	return err
 }
 
-// FailStaleRuns marks runs left "running" by a previous process as errors.
+// FailStaleRuns marks runs left queued or running by a previous process as errors.
 func (ix *Index) FailStaleRuns() {
 	ix.db.Exec(`UPDATE runs SET status = 'error', message = 'interrupted (server restarted)', finished = started
-		WHERE status = 'running'`)
+		WHERE status IN ('queued', 'running')`)
 }
 
 // Runs returns recent runs, newest first; agent == "" means all agents.

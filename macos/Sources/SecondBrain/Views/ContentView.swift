@@ -4,6 +4,7 @@ extension NavSection {
     var accent: Color {
         switch self {
         case .dashboard: Neon.cyan
+        case .inbox: Neon.lime
         case .chat: Neon.magenta
         case .notes: Color(hex: 0x9AA8FF)
         case .feed: Neon.cyan
@@ -30,6 +31,7 @@ struct ContentView: View {
                 Group {
                     switch state.section ?? .dashboard {
                     case .dashboard: DashboardView(showCapture: $showCapture, showPalette: $showPalette)
+                    case .inbox: InboxView()
                     case .chat: ChatView()
                     case .notes: NotesView(prefix: "", title: "Notes")
                     case .feed: NotesView(prefix: "feed/", title: "Research Feed")
@@ -48,7 +50,8 @@ struct ContentView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .id(state.themeID) // a new theme redraws everything with its colours
+        .preferredColorScheme(Neon.palette.dark ? .dark : .light)
         .tint(Neon.cyan)
         .sheet(isPresented: $showCapture) { CaptureSheet() }
         .sheet(isPresented: $showPalette) { CommandPalette(showCapture: $showCapture) }
@@ -153,6 +156,7 @@ struct Sidebar: View {
         let d = state.dashboard
         switch s {
         case .dashboard: return d.map { "\($0.stats.notesThisWeek) notes this week" } ?? "overview & activity"
+        case .inbox: return state.inboxCount == 0 ? "all sorted" : "\(state.inboxCount) to sort"
         case .chat: return state.chat.isEmpty ? "ask your brain" : "\(state.chat.count / 2) exchange(s)"
         case .notes: return "\(d?.stats.notes ?? 0) notes · \(d?.stats.inbox ?? 0) in inbox"
         case .feed: return "\(d?.stats.feedToday ?? 0) researched today"
@@ -233,13 +237,17 @@ struct ConnectionBadge: View {
         HStack(spacing: 10) {
             Pulse(color: color)
             VStack(alignment: .leading, spacing: 2) {
-                Text(state.connected ? (state.mode == .local ? "LINK: THIS MAC" : "LINK: REMOTE") : "LINK DOWN")
+                Text(state.connected ? "LINK: SERVER" : "LINK DOWN")
                     .font(Neon.mono(10, .bold)).tracking(1).foregroundStyle(color)
                 if let ai = state.dashboard?.ai {
                     Text(ai.ok ? "AI · \(ai.chatModel)" : "AI OFFLINE").font(Neon.mono(10)).foregroundStyle(Neon.dim).lineLimit(1)
                 }
             }
             Spacer()
+            if let web = state.webAppURL {
+                Link(destination: web) { Image(systemName: "globe").foregroundStyle(Neon.dim) }
+                    .buttonStyle(.plain).help("Open the web app: email, backups, notifications")
+            }
             SettingsLink { Image(systemName: "gearshape.fill").foregroundStyle(Neon.dim) }.buttonStyle(.plain).help("Settings (⌘,)")
         }
         .padding(10)

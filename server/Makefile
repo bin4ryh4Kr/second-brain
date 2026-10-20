@@ -1,4 +1,4 @@
-VERSION := 0.2.0
+VERSION := 0.3.1
 LDFLAGS := -s -w
 
 .PHONY: build test linux package run clean

@@ -1,42 +1,34 @@
 import SwiftUI
+import CryptoKit
+import CoreImage.CIFilterBuiltins
 
 struct SettingsView: View {
     @Environment(AppState.self) private var state
     @State private var applying = false
+    @State private var pairing = false
 
     var body: some View {
         @Bindable var state = state
         Form {
             Section {
-                Picker("Brain server", selection: $state.mode) {
-                    ForEach(ServerMode.allCases) { Text($0.rawValue).tag($0) }
+                TextField("Server URL", text: $state.remoteURL, prompt: Text("http://100.x.y.z:7777"))
+                SecureField("API token", text: $state.token)
+                Text("Use the BRAIN_TOKEN value from /etc/brain/brain.env on the server. The token is stored in your Keychain.")
+                    .font(.caption).foregroundStyle(.secondary)
+                if !state.token.isEmpty {
+                    Text("Token: \(tokenFingerprint(state.token)). The phone's Settings should show the same.")
+                        .font(.caption.monospaced()).foregroundStyle(.secondary)
                 }
-                .pickerStyle(.segmented)
+                Button("Pair a phone…") { pairing = true }
+                    .disabled(state.remoteURL.isEmpty)
+            } header: {
+                Text("Brain server")
             } footer: {
-                Text(state.mode == .local
-                     ? "The app runs its own brain server and uses Ollama on this Mac."
-                     : "Connect to the brain server on your Ubuntu machine (e.g. over Tailscale).")
+                Text("This app is a window onto your brain server: notes, AI and agents all run there. Email, backups and notifications are set up in the server's web app (the globe button in the sidebar).")
             }
+            .sheet(isPresented: $pairing) { PairingSheet(url: state.remoteURL, token: state.token).environment(state) }
 
-            if state.mode == .local {
-                Section("This Mac") {
-                    TextField("Vault folder", text: $state.vaultPath)
-                    Toggle("Run scheduled agents on this Mac", isOn: $state.runAgentsLocally)
-                    HStack {
-                        Button("Reveal vault in Finder") {
-                            NSWorkspace.shared.open(URL(fileURLWithPath: (state.vaultPath as NSString).expandingTildeInPath))
-                        }
-                        Button("Open server log") { NSWorkspace.shared.open(state.server.logURL) }
-                    }
-                }
-            } else {
-                Section("Remote server") {
-                    TextField("Server URL", text: $state.remoteURL, prompt: Text("http://100.x.y.z:7777"))
-                    SecureField("API token", text: $state.token)
-                    Text("Use the BRAIN_TOKEN value from /etc/brain/brain.env on the server. The token is stored in your Keychain.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }
+            ThemeSection()
 
             ModelsSection()
 
@@ -74,6 +66,45 @@ struct SettingsView: View {
         .background(GridBackdrop())
         .tint(Neon.cyan)
         .padding(.vertical)
+    }
+}
+
+/// The theme is stored on the server, so it applies to every app.
+private struct ThemeSection: View {
+    @Environment(AppState.self) private var state
+    @State private var themes: [ThemeInfo] = []
+
+    var body: some View {
+        Section("Theme") {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 8)], spacing: 8) {
+                ForEach(themes) { t in
+                    Button {
+                        state.applyTheme(t)
+                        state.perform { try await state.api.setTheme(t.id) }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(t.name).font(.system(size: 11, weight: .semibold)).foregroundStyle(hex(t, "text"))
+                            HStack(spacing: 3) {
+                                ForEach(["primary", "secondary", "tertiary", "success"], id: \.self) { k in
+                                    Circle().fill(hex(t, k)).frame(width: 12, height: 12)
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(8)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(hex(t, "panel")))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(t.id == state.themeID ? hex(t, "primary") : hex(t, "line"), lineWidth: t.id == state.themeID ? 2 : 1))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            Text("Shared by the web, Mac and Android apps.").font(.caption).foregroundStyle(.secondary)
+        }
+        .task { themes = (try? await state.api.themes().themes) ?? [] }
+    }
+
+    private func hex(_ t: ThemeInfo, _ key: String) -> Color {
+        Color(hex: Int(t.colors[key]?.dropFirst() ?? "888888", radix: 16) ?? 0x888888)
     }
 }
 
@@ -136,5 +167,88 @@ private struct ModelsSection: View {
             info = m; chat = m.chatModel; vision = m.visionModel; error = nil
             await state.refresh()
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+/// "64 characters · 5505…13c6 · check 64f555", matching the Android app, so
+/// the two can be compared without showing the token.
+func tokenFingerprint(_ token: String) -> String {
+    guard token.count >= 10 else { return "\(token.count) characters" }
+    let check = SHA256.hash(data: Data(token.utf8)).map { String(format: "%02x", $0) }.joined().prefix(6)
+    return "\(token.count) characters · \(token.prefix(4))…\(token.suffix(4)) · check \(check)"
+}
+
+/// A QR code the Android app scans to fill in the server URL and token, so
+/// the 64-character token never has to be typed.
+private struct PairingSheet: View {
+    let url: String
+    let token: String
+    @Environment(\.dismiss) private var dismiss
+    @Environment(AppState.self) private var state
+    @State private var code: String?
+    @State private var codeError: String?
+    @State private var expires = Date()
+
+    private func makeCode() async {
+        do {
+            let c = try await state.api.pairStart()
+            code = c.code
+            expires = Date().addingTimeInterval(TimeInterval(c.expires_in))
+            codeError = nil
+        } catch {
+            codeError = "Couldn't make a code: \(error.localizedDescription)"
+        }
+    }
+
+    private var qr: NSImage? {
+        var c = URLComponents()
+        c.scheme = "secondbrain"
+        c.host = "pair"
+        c.queryItems = [URLQueryItem(name: "url", value: url), URLQueryItem(name: "token", value: token)]
+        guard let text = c.string else { return nil }
+        let f = CIFilter.qrCodeGenerator()
+        f.message = Data(text.utf8)
+        f.correctionLevel = "M"
+        guard let out = f.outputImage?.transformed(by: CGAffineTransform(scaleX: 10, y: 10)) else { return nil }
+        let rep = NSCIImageRep(ciImage: out)
+        let img = NSImage(size: rep.size)
+        img.addRepresentation(rep)
+        return img
+    }
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Text("Pair a phone").font(.title2.bold())
+            Text("On the phone: Second Brain → Settings → enter this server address and code.")
+                .foregroundStyle(.secondary).multilineTextAlignment(.center)
+            Text(url).font(.system(.title3, design: .monospaced)).textSelection(.enabled)
+            if let code {
+                Text(code.prefix(3) + " " + code.suffix(3))
+                    .font(.system(size: 44, weight: .bold, design: .monospaced))
+                    .textSelection(.enabled)
+                TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                    let left = max(0, Int(expires.timeIntervalSince(ctx.date)))
+                    Text(left > 0 ? "Pairing code · works once · \(left / 60):\(String(format: "%02d", left % 60)) left" : "Expired")
+                        .font(.caption).foregroundStyle(left > 0 ? Color.secondary : Color.orange)
+                }
+                Button("New code") { Task { await makeCode() } }.controlSize(.small)
+            } else if let codeError {
+                Text(codeError).font(.caption).foregroundStyle(.red)
+            } else {
+                ProgressView()
+            }
+            Divider()
+            Text("Or scan this with the Second Brain app:").font(.caption).foregroundStyle(.secondary)
+            if let code = qr {
+                Image(nsImage: code).interpolation(.none).resizable().frame(width: 200, height: 200)
+                    .padding(12).background(.white, in: RoundedRectangle(cornerRadius: 8))
+            }
+            Text("The QR code contains your API token. Close this when you're done and don't screenshot it.")
+                .font(.caption).foregroundStyle(.orange)
+            Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+        }
+        .padding(28)
+        .frame(width: 420)
+        .task { await makeCode() }
     }
 }

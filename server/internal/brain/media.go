@@ -46,6 +46,8 @@ func kindOf(mime string) string {
 		return "image"
 	case strings.HasPrefix(mime, "audio/"):
 		return "audio"
+	case mime == "application/pdf":
+		return "pdf"
 	}
 	return ""
 }
@@ -95,10 +97,7 @@ func orName(a, b string) string {
 }
 
 func placeholder(kind, file string) string {
-	verb := "Describing"
-	if kind == "audio" {
-		verb = "Transcribing"
-	}
+	verb := map[string]string{"image": "Describing", "audio": "Transcribing", "pdf": "Reading"}[kind]
 	return fmt.Sprintf("_⏳ %s %s…_", verb, path.Base(file))
 }
 
@@ -142,7 +141,7 @@ func (b *Brain) CaptureWith(text, source string, atts []Attachment) (*vault.Note
 	for i, p := range paths {
 		b.enqueueMedia(mediaJob{note: n.Path, file: p, kind: kinds[i]})
 	}
-	return n, nil
+	return n, nil // triage waits until the attachments are read (finishMedia)
 }
 
 func genericTitle(kinds []string, now time.Time) string {
@@ -151,6 +150,9 @@ func genericTitle(kinds []string, now time.Time) string {
 		if k == "audio" {
 			what = "Voice memo"
 			break
+		}
+		if k == "pdf" {
+			what = "Document"
 		}
 	}
 	return what + " " + now.Format("2006-01-02 15:04")
@@ -188,8 +190,19 @@ func (b *Brain) processMedia(ctx context.Context, j mediaJob) (string, error) {
 	// Whisper and vision models run at a few tokens per second on a CPU.
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Minute)
 	defer cancel()
-	if j.kind == "audio" {
+	switch j.kind {
+	case "audio":
 		return b.Audio.Transcribe(ctx, file)
+	case "pdf":
+		text, err := b.pdfText(ctx, j.file)
+		if err != nil {
+			return "", err
+		}
+		summary, err := b.summarize(ctx, "", text)
+		if err != nil {
+			return "", err
+		}
+		return summary + "\n\n**Text**\n\n" + text, nil
 	}
 	data, err := b.Vault.ReadFile(j.file)
 	if err != nil {
@@ -207,10 +220,7 @@ func (b *Brain) finishMedia(j mediaJob, text string, err error) {
 	if rerr != nil {
 		return // note deleted meanwhile
 	}
-	label := "Image description"
-	if j.kind == "audio" {
-		label = "Transcript"
-	}
+	label := map[string]string{"image": "Image description", "audio": "Transcript", "pdf": "Summary"}[j.kind]
 	var section string
 	switch {
 	case err != nil:
@@ -235,6 +245,10 @@ func (b *Brain) finishMedia(j mediaJob, text string, err error) {
 	}
 	if err := b.Save(n); err != nil {
 		log.Printf("media %s: saving %s: %v", j.file, j.note, err)
+		return
+	}
+	if !strings.Contains(n.Body, "_⏳ ") {
+		b.QueueTriage(n.Path)
 	}
 }
 

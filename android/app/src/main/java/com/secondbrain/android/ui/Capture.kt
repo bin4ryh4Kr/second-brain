@@ -59,6 +59,7 @@ fun CaptureDialog(
     onDismiss: () -> Unit,
     onSaved: (Note) -> Unit,
     initialAttachments: List<Attachment> = emptyList(),
+    autoRecord: Boolean = false,
 ) {
     val context = LocalContext.current
     val api = context.brain.api
@@ -107,6 +108,9 @@ fun CaptureDialog(
             micPermission.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
+
+    // The home-screen widget's "Voice" button starts a memo straight away.
+    LaunchedEffect(Unit) { if (autoRecord) toggleRecording() }
 
     AlertDialog(
         onDismissRequest = { if (!saving && !recording) onDismiss() },
@@ -163,8 +167,11 @@ fun CaptureDialog(
                             .onFailure { error = it.friendly(); saving = false }
                     }
                 },
-            ) { Text(if (saving) "Saving…" else "Save to inbox") }
+            ) { Text(if (saving) "Saving…" else if (isLink(text) && attachments.isEmpty()) "Clip page" else "Save to inbox") }
         },
         dismissButton = { TextButton(onClick = onDismiss, enabled = !saving && !recording) { Text("Cancel") } },
     )
 }
+
+/** A capture that is only a web address is saved by the server as a web clip. */
+fun isLink(text: String): Boolean = text.trim().let { t -> (t.startsWith("http://") || t.startsWith("https://")) && t.none { it.isWhitespace() } }

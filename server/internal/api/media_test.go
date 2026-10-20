@@ -146,7 +146,9 @@ func TestImageCaptureAndChat(t *testing.T) {
 	if !strings.Contains(described.Body, "red bicycle") || strings.Contains(described.Body, "⏳") {
 		t.Fatalf("description not filled in: %q", described.Body)
 	}
-	if got := e.chatModelsUsed(); got[len(got)-1] != "vision" {
+	// The description is the first model call after capture (inbox triage
+	// follows it, on the chat model).
+	if got := e.chatModelsUsed(); len(got) == 0 || got[0] != "vision" {
 		t.Fatalf("description should use the vision model, used %v", got)
 	}
 

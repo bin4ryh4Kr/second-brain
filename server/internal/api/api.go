@@ -19,15 +19,23 @@ import (
 	"github.com/secondbrain/server/internal/agents"
 	"github.com/secondbrain/server/internal/ai"
 	"github.com/secondbrain/server/internal/brain"
+	"github.com/secondbrain/server/internal/push"
 	"github.com/secondbrain/server/internal/vault"
 )
 
-const Version = "0.2.0"
+const Version = "0.3.1"
 
 type Server struct {
 	B      *brain.Brain
 	Agents *agents.Runner
-	Token  string // if set, every request needs "Authorization: Bearer <Token>"
+	Token  string // if set, every /api/ request needs "Authorization: Bearer <Token>"
+	Push   *push.Service
+	// Web serves the browser app at /; CACert, if set, is offered at /ca.crt
+	// so devices can trust the server's private HTTPS certificate.
+	Web    http.Handler
+	CACert string
+
+	pair pairing
 }
 
 func (s *Server) Handler() http.Handler {
@@ -55,12 +63,26 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/models", s.setModels)
 	mux.HandleFunc("GET /api/files/{path...}", s.file)
 	mux.HandleFunc("GET /api/events", s.events)
+	s.routesV3(mux)
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { writeErr(w, http.StatusNotFound, "no such endpoint") })
+	if s.CACert != "" {
+		mux.HandleFunc("GET /ca.crt", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/x-x509-ca-cert")
+			w.Header().Set("Content-Disposition", `attachment; filename="second-brain-ca.crt"`)
+			http.ServeFile(w, r, s.CACert)
+		})
+	}
+	if s.Web != nil {
+		mux.Handle("/", s.Web)
+	}
 	return logRequests(s.auth(mux))
 }
 
 func (s *Server) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.Token != "" && r.URL.Path != "/api/health" {
+		// The web app's files are public (they hold no data); everything
+		// under /api/ except the health check needs the token.
+		if s.Token != "" && strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/api/health" && r.URL.Path != "/api/pair/claim" {
 			got, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 			if got == "" {
 				got = r.URL.Query().Get("token") // EventSource clients can't set headers
@@ -78,7 +100,7 @@ func logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		next.ServeHTTP(w, r)
-		if r.URL.Path != "/api/events" && r.URL.Path != "/api/health" {
+		if strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/api/events" && r.URL.Path != "/api/health" {
 			log.Printf("%s %s %s", r.Method, r.URL.Path, time.Since(start).Round(time.Millisecond))
 		}
 	})
@@ -350,6 +372,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 
 type modelsResponse struct {
 	ChatModel    string         `json:"chat_model"`
+	AgentModel   string         `json:"agent_model"`   // as chosen; "" = the chat model
 	VisionModel  string         `json:"vision_model"`  // as chosen; "" = automatic
 	VisionActive string         `json:"vision_active"` // the model that will see images, "" = none
 	EmbedModel   string         `json:"embed_model"`
@@ -363,7 +386,7 @@ func (s *Server) modelsState(ctx context.Context) (modelsResponse, error) {
 	}
 	chat, vision, embed := s.B.AI.Models()
 	active, _ := s.B.AI.VisionModel(ctx)
-	return modelsResponse{ChatModel: chat, VisionModel: vision, VisionActive: active, EmbedModel: embed, Models: list}, nil
+	return modelsResponse{ChatModel: chat, AgentModel: s.B.Settings().AgentModel, VisionModel: vision, VisionActive: active, EmbedModel: embed, Models: list}, nil
 }
 
 // models lists installed Ollama models with what each can do.
@@ -382,12 +405,13 @@ func (s *Server) setModels(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		ChatModel   *string `json:"chat_model"`
 		VisionModel *string `json:"vision_model"`
+		AgentModel  *string `json:"agent_model"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil || (in.ChatModel == nil && in.VisionModel == nil) {
-		writeErr(w, http.StatusBadRequest, `body must be {"chat_model": "...", "vision_model": "..."}`)
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil || (in.ChatModel == nil && in.VisionModel == nil && in.AgentModel == nil) {
+		writeErr(w, http.StatusBadRequest, `body must be {"chat_model": "...", "vision_model": "...", "agent_model": "..."}`)
 		return
 	}
-	if err := s.B.SetModels(r.Context(), in.ChatModel, in.VisionModel); err != nil {
+	if _, err := s.B.UpdateSettings(r.Context(), brain.SettingsPatch{ChatModel: in.ChatModel, VisionModel: in.VisionModel, AgentModel: in.AgentModel}); err != nil {
 		status := http.StatusBadGateway // Ollama unreachable
 		if errors.Is(err, brain.ErrInvalid) {
 			status = http.StatusBadRequest

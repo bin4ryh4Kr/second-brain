@@ -1,278 +1,264 @@
 # Second Brain
 
-A local-first, AI-powered second brain with automation agents, inspired by the
-"Agent OS" idea: **one shared memory** that every agent reads and writes,
-reachable from a native Mac app, a terminal app on your Ubuntu server, and a
-native Android app. All AI runs on your own machines through Ollama. No cloud
-services, no telemetry, and your notes stay plain Markdown files.
+A self-hosted, AI-powered second brain. Everything (your notes, search, AI
+chat, research agents, email triage, backups) lives on **one server you own**,
+and AI runs there too, through [Ollama](https://ollama.com). Your phone and
+laptop are only windows onto it: open the built-in **web app** in any browser,
+or use the optional native Mac and Android apps. No cloud services, no
+telemetry, and your notes stay plain Markdown files. Free and open source
+(MIT).
 
 ```
-            ┌──────────── Ubuntu server (hub) ─────────────┐
-            │  brain serve: vault · index · agents · API   │
-            │  brain tui: terminal app (works over SSH)    │
-            └───────▲──────────────────────▲───────────────┘
-                    │  Tailscale / NetBird / LAN
-     macOS app (SwiftUI)             Android app (Kotlin/Compose)
-     bundles its own server for
-     "This Mac" mode
+        ┌──────────────────── your server (Ubuntu) ─────────────────────┐
+        │  brain serve                                                  │
+        │   ├─ vault: Markdown notes + attachments (Obsidian-compatible)│
+        │   ├─ search: keyword + semantic       ├─ agents on schedules  │
+        │   ├─ AI: Ollama (chat, vision, embeddings) + whisper.cpp      │
+        │   ├─ email: IMAP read + AI drafts     ├─ nightly git backups  │
+        │   └─ web app + HTTP API (+ HTTPS)     └─ push notifications   │
+        └───────────▲──────────────────▲──────────────────▲─────────────┘
+                    │      Tailscale / NetBird / LAN      │
+         any browser (web app,     Mac app (SwiftUI)   Android app (Compose)
+         installable to the        optional            optional
+         home screen)
 ```
 
 ## Contents
 
 - [Features](#features)
-- [Downloads](#downloads)
-- [Install: Ubuntu server](#install-ubuntu-server)
-- [Install: Mac app](#install-mac-app)
-- [Install: Android app](#install-android-app)
-- [Connecting the apps to the server](#connecting-the-apps-to-the-server)
-- [Configuration reference](#configuration-reference)
-- [Models, vision and audio](#models-vision-and-audio)
+- [Quick start](#quick-start)
+- [Install: server](#install-server)
+- [Use it: web app](#use-it-web-app)
+- [Optional: Mac and Android apps](#optional-mac-and-android-apps)
+- [Daily briefing, inbox sorting and web clips](#daily-briefing-inbox-sorting-and-web-clips)
+- [Email](#email)
 - [Agents](#agents)
+- [Models, vision and audio](#models-vision-and-audio)
+- [Making background work fast](#making-background-work-fast)
+- [Notifications](#notifications)
+- [HTTPS](#https)
+- [Themes](#themes)
+- [Backups and history](#backups-and-history)
+- [Configuration reference](#configuration-reference)
 - [CLI and terminal app](#cli-and-terminal-app)
 - [Upgrading](#upgrading)
-- [Backups](#backups)
 - [Uninstalling](#uninstalling)
 - [Security](#security)
 - [Troubleshooting](#troubleshooting)
 - [Building from source](#building-from-source)
 - [Repository layout](#repository-layout)
-- [Design](#design)
-- [Hardware notes](#hardware-notes)
+- [Contributing](#contributing)
+- [License](#license)
 
 ## Features
 
-| Area | Status |
+| Area | |
 |---|---|
-| **Vault**: plain Markdown + `[[wikilinks]]`, Obsidian-compatible | ✅ |
-| **Search**: keyword (SQLite FTS5) + semantic (Ollama embeddings), blended | ✅ |
-| **Chat** with your notes, with cited sources | ✅ Mac, Android, terminal, CLI |
-| **Switch models** live from the apps (chat + vision), saved on the server | ✅ Mac, Android, CLI |
-| **Vision**: ask about photos in chat; captured photos get a searchable description + their text | ✅ Mac, Android (share sheet too) |
-| **Voice memos**: record or share audio, transcribed on your server by whisper.cpp | ✅ Mac, Android (share sheet too) |
-| **Agents** (Oracle research, Muse ideas, prompt agents) on schedules | ✅ |
-| **Mission Control** dashboard: stats, research, ideas, tasks, agent runs | ✅ Mac, Android, terminal |
-| **Graph** of linked notes | ✅ Mac |
-| **Voice**: on-device dictation + spoken answers | ✅ Mac, Android |
-| Photos and recordings shown inside notes (`![[attachments/…]]`, Obsidian-compatible) | ✅ Mac, Android |
-| **Quick capture**: menu bar (Mac), share sheet (Android), `brain capture` | ✅ |
-| Ubuntu installer + hardened systemd service | ✅ Ubuntu 26.04 (amd64 + arm64) |
+| **Vault**: plain Markdown + `[[wikilinks]]`, Obsidian-compatible | Notes, tasks (`- [ ]`), backlinks, graph |
+| **Search**: keyword (SQLite FTS5) + semantic (embeddings), blended | Finds a photo of a receipt by what's on it |
+| **Ask**: chat with your notes, with cited sources; ask about photos | Streaming answers |
+| **Daily briefing**: a "Today" note every morning | New research, email needing replies, inbox, tasks |
+| **Inbox sorting**: the AI suggests a folder and tags for each capture | One tap to file |
+| **Web clips and PDFs**: share a link or PDF, get a summary + full text | Searchable later |
+| **Email**: read a mailbox, summarize each message, flag what needs a reply, write reply drafts into Drafts | Never sends mail |
+| **Agents** on schedules: research (RSS), ideas, prompt reports, briefing | Notes as config |
+| **Vision**: photos get a description and their text | qwen3-vl, gemma3 … |
+| **Voice memos**: recorded on any device, transcribed on the server | whisper.cpp |
+| **Live sync**: a change on one device shows on the others at once | Server-Sent Events |
+| **Notifications** when agents finish or the briefing is ready | Web Push, ntfy, Android |
+| **Backups**: nightly git snapshot of the vault; restore any note version | Optional off-site push |
+| **Themes**: 11 built in (dark and light), plus your own | One choice styles every app |
+| **HTTPS** for mesh VPNs with a private certificate authority | `install.sh --with-https` |
+| **Web app** served by the server; installable to a phone's home screen | Nothing to install |
+| Native **Mac** app (menu bar capture, graph) and **Android** app (widget, quick tile, share sheet) | Optional |
 
-## Downloads
+## Quick start
 
-Prebuilt installers are attached to each
-[GitHub Release](../../releases) rather than committed to the repo:
+On an Ubuntu machine (a spare laptop or mini PC is plenty):
 
-| File | For |
-|---|---|
-| `brain-ubuntu-<version>.tar.gz` | Ubuntu server: binaries for amd64 + arm64, `install.sh`, systemd unit |
-| `SecondBrain-<version>.apk` | Android 10+ phones, signed release build |
-| `SHA256SUMS.txt` | Checksums for both |
+```bash
+tar xzf brain-ubuntu-0.3.0.tar.gz && cd brain-ubuntu
+sudo ./install.sh --with-ollama --with-vision --with-whisper --with-https --agent-model=qwen3:1.7b
+```
 
-The Mac app isn't distributed as a binary because it's unsigned. Build it in one
-command; see [Install: Mac app](#install-mac-app).
+Then open `http://<server-ip>:7777` in a browser, paste the token printed at
+the end, and you're in.
 
-> **Private repo?** Release downloads need GitHub authentication. Use
-> `gh release download` (shown below) instead of `curl`/`wget`, or download on
-> your Mac and copy the file across.
+## Install: server
 
-## Install: Ubuntu server
-
-**Requirements:** Ubuntu 22.04 or newer (tested on 26.04), x86_64 or arm64,
-`sudo`, about 4 GB free disk with Ollama models (8 GB RAM minimum, 16 GB recommended).
+**Requirements:** Ubuntu 22.04 or newer, x86_64 or arm64, `sudo`, 8 GB RAM
+minimum (16 GB recommended), about 10 GB of disk for the models. No GPU
+needed.
 
 ### 1. Get the package onto the server
 
-Pick one:
+Download `brain-ubuntu-<version>.tar.gz` from the
+[latest release](../../releases), or build it (`cd server && make package`).
 
 ```bash
-# A) On the server, with the GitHub CLI logged in (gh auth login)
-gh release download --repo bin4ryh4Kr/second-brain --pattern 'brain-ubuntu-*.tar.gz' --pattern SHA256SUMS.txt
+# On the server, with the GitHub CLI:
+gh release download --repo <owner>/second-brain --pattern 'brain-ubuntu-*.tar.gz' --pattern SHA256SUMS.txt
 sha256sum --ignore-missing -c SHA256SUMS.txt
 
-# B) From your Mac, copy a downloaded or locally built package
-scp brain-ubuntu-0.2.0.tar.gz you@server:
-
-# B2) If every SSH connection triggers an SSO login (e.g. NetBird SSH),
-#     stream it over a single connection instead of scp:
-ssh you@server 'cat > brain-ubuntu-0.2.0.tar.gz' < brain-ubuntu-0.2.0.tar.gz
+# Or copy it from another computer:
+scp brain-ubuntu-0.3.0.tar.gz you@server:
+# If every SSH connection asks for an SSO login (e.g. NetBird SSH), use one stream:
+ssh you@server 'cat > brain-ubuntu-0.3.0.tar.gz' < brain-ubuntu-0.3.0.tar.gz
 ```
 
 ### 2. Run the installer
 
 ```bash
-tar xzf brain-ubuntu-0.2.0.tar.gz
+tar xzf brain-ubuntu-0.3.0.tar.gz
 cd brain-ubuntu
-sudo ./install.sh --with-ollama --with-vision --with-whisper   # add --laptop on a laptop used as a server
+sudo ./install.sh --with-ollama --with-vision --with-whisper --with-https
 ```
 
 | Flag | What it does |
 |---|---|
-| `--with-ollama` | Installs Ollama from ollama.com, tunes it for CPU inference (one request at a time, models kept warm for 30 min) and pulls `qwen3:4b-instruct` + `nomic-embed-text` (~2.8 GB). Skip it if Ollama runs on another machine. |
-| `--with-vision` | Pulls `qwen3-vl:4b` (~3.3 GB) and sets it as `BRAIN_VISION_MODEL`, so photos get described. Needs Ollama on this machine. |
-| `--with-whisper` | Installs ffmpeg, builds whisper.cpp 1.9.5 (static, tuned for this CPU, a few minutes) and downloads the speech model to `/srv/brain/models` with a SHA-256 check. Voice memos then get transcribed. |
-| `--whisper-model=M` | `tiny`, `base` (default, 148 MB, fine for clear speech), `small` (488 MB, noticeably better, ~3× slower) or `medium` (1.5 GB). Implies `--with-whisper`. |
-| `--laptop` | Keeps serving with the lid closed and masks suspend/hibernate. Takes effect after a reboot. |
+| `--with-ollama` | Installs Ollama, tunes it for CPU inference and pulls `qwen3:4b-instruct` + `nomic-embed-text` (~2.8 GB). Skip it if Ollama runs on another machine (`OLLAMA_URL`). |
+| `--with-vision` | Pulls `qwen3-vl:4b` (~3.3 GB) so photos get described. |
+| `--with-whisper` | Builds whisper.cpp 1.9.5 and downloads a speech model (SHA-256 checked) so voice memos get transcribed. |
+| `--whisper-model=M` | `tiny`, `base` (default), `small` or `medium`. |
+| `--agent-model=M` | Also pulls a small model for background work, e.g. `qwen3:1.7b`. Pick it in Settings → AI models → *Background work*. |
+| `--with-https` | Makes a private certificate authority and a certificate for this server's names and IPs (including NetBird/Tailscale), and serves HTTPS on port 7443 as well. See [HTTPS](#https). |
+| `--https-names=a,b` | Names/IPs for the certificate, instead of the detected ones. |
+| `--laptop` | Keeps serving with the lid closed and masks suspend. Applies after a reboot. |
+
+The installer always installs `git` (backups) and `poppler-utils` (PDFs). It
+is idempotent: re-running it upgrades the binary and keeps your settings,
+token and notes.
 
 ### 3. What gets installed
 
 | Path | Purpose |
 |---|---|
-| `/usr/local/bin/brain` | Server, terminal app and CLI (single static binary) |
-| `/usr/local/bin/whisper-cli`, `/srv/brain/models/` | Speech-to-text, with `--with-whisper` |
-| `/etc/systemd/system/brain.service` | Runs `brain serve` as the unprivileged `brain` user, restarts on failure |
-| `/etc/brain/brain.env` | Settings and the **API token** (mode 600, root only) |
-| `/srv/brain/vault` | Your notes (Markdown), `attachments/` (photos, recordings), the search index and model choices (`.brain/`) |
-| `/etc/profile.d/brain.sh` | Sets `BRAIN_SERVER` so `brain tui` finds the local server |
-
-The installer is idempotent. Re-running it upgrades the binary and keeps your
-existing `brain.env`, token and vault.
+| `/usr/local/bin/brain` | Server, web app, terminal app and CLI: one static binary |
+| `/etc/systemd/system/brain.service` | Runs `brain serve` as the unprivileged `brain` user |
+| `/etc/brain/brain.env` | Settings and the **API token** (root only) |
+| `/etc/brain/tls/` | With `--with-https`: `ca.crt` (install on devices), `server.crt/key` |
+| `/srv/brain/vault` | Your notes and `attachments/`; `.brain/` holds the index, settings and secrets |
+| `/srv/brain/models/`, `/usr/local/bin/whisper-cli` | With `--with-whisper` |
 
 ### 4. Check it
 
 ```bash
-systemctl status brain                 # should be "active (running)"
+systemctl status brain
 curl -s http://127.0.0.1:7777/api/health
-journalctl -u brain -f                 # live logs
-sudo grep BRAIN_TOKEN /etc/brain/brain.env   # the token for the apps
-```
-
-## Install: Mac app
-
-**Requirements:** macOS 14+, Apple silicon, Go 1.26+, Xcode Command Line Tools
-(full Xcode not required), [Ollama](https://ollama.com).
-
-```bash
-ollama pull qwen3:4b-instruct && ollama pull nomic-embed-text
-cd macos && ./build.sh --install       # builds "Second Brain.app" and copies it to /Applications
-```
-
-Open **Second Brain** from Applications. It runs in one of two modes:
-
-- **This Mac:** starts its own bundled server with your vault at `~/Brain`.
-- **Remote server:** connects to your Ubuntu hub (see below).
-
-On first run it seeds three starter agents and a Welcome note. Agents start
-**paused** until you describe your company in their instructions.
-Shortcuts: Settings **⌘,** · Command palette **⌘K** · Quick capture **⇧⌘K** or the menu bar icon.
-
-## Install: Android app
-
-**Requirements:** Android 10 (API 29) or newer.
-
-1. Download `SecondBrain-<version>.apk` from the [latest release](../../releases)
-   (or build it, see [Building from source](#building-from-source)).
-2. Install it:
-   - **On the phone:** open the APK and allow "install unknown apps" for your file manager or browser once.
-   - **From a computer:** `adb install -r SecondBrain-0.2.0.apk`
-3. Enter your server URL and token (next section).
-
-Share text from any app to **Second Brain** to capture it to your inbox.
-
-## Connecting the apps to the server
-
-You need two things: the **server URL** and the **API token**.
-
-```bash
-# on the server
+journalctl -u brain -f
 sudo grep BRAIN_TOKEN /etc/brain/brain.env
-ip -brief addr          # find the LAN / Tailscale / NetBird address
 ```
 
-| App | Where |
-|---|---|
-| Mac | Settings → Remote server → `http://<server-ip>:7777` + token. The token is stored in the Keychain. |
-| Android | First launch, or Settings → server URL + token. Stored encrypted with the Android Keystore. |
-| Terminal | `export BRAIN_TOKEN=…` then `brain tui`, or pass `--server` / `--token` |
+**Mesh VPN (NetBird, Tailscale):** allow TCP **7777** (and **7443** with
+HTTPS) to the server in the VPN's access policy, and connect each device to
+the VPN.
 
-Android allows plain `http://` only to private addresses (LAN `10.x`,
-`172.16–31.x`, `192.168.x`, and the `100.64.0.0/10` range used by Tailscale and NetBird).
-For anything public, put the server behind HTTPS.
+## Use it: web app
 
-## Configuration reference
+Open `http://<server-ip>:7777` (or `https://<server>:7443`) in any browser and
+paste the API token. It stays in that browser.
 
-Server settings live in `/etc/brain/brain.env`. After editing, run
-`sudo systemctl restart brain`. Each variable also has a command-line flag on
-`brain serve`.
+- **Today:** your briefing, stats, open tasks, research, ideas, agent activity.
+- **Inbox:** captures with the AI's folder suggestion. Tap **File**.
+- **Notes:** browse by folder, read, edit (Markdown), see backlinks and
+  **History** (restore any nightly version).
+- **Ask:** chat with your notes; attach a photo to ask about it.
+- **Agents:** schedules, run now, edit instructions, recent runs.
+- **Email:** what came in, what needs a reply, and **Draft reply**.
+- **Settings:** theme, models, notifications, email account, backups, HTTPS.
+- **Capture** (the + button, or press `c`): text, a link (clipped), photos,
+  PDFs, audio files, or record a voice memo in the browser.
 
-| Variable | Flag | Default | Meaning |
-|---|---|---|---|
-| `BRAIN_VAULT` | `--vault` | `~/Brain` (installer: `/srv/brain/vault`) | Markdown vault directory |
-| `BRAIN_ADDR` | `--addr` | `127.0.0.1:7777` (installer: `0.0.0.0:7777`) | Listen address. Use your tailnet IP to expose it only over the VPN. |
-| `BRAIN_TOKEN` | – | none | Bearer token. **Required** for any non-localhost address; the server refuses to start without it. |
-| `OLLAMA_URL` | `--ollama` | `http://127.0.0.1:11434` | Ollama endpoint. Can point at another machine. |
-| `BRAIN_CHAT_MODEL` | `--chat-model` | `qwen3:4b-instruct` | Chat and agent model. A choice made in the apps overrides it. |
-| `BRAIN_VISION_MODEL` | `--vision-model` | empty | Model that reads images. Empty = the chat model if it can see. A choice made in the apps overrides it. |
-| `BRAIN_EMBED_MODEL` | `--embed-model` | `nomic-embed-text` | Embedding model for semantic search. Changing it re-embeds every note once (automatic). |
-| `BRAIN_WHISPER_MODEL` | `--whisper-model` | empty (audio off) | whisper.cpp model file; setting it turns transcription on |
-| `BRAIN_WHISPER` | `--whisper` | `whisper-cli` | whisper.cpp CLI binary |
-| `BRAIN_WHISPER_LANG` | `--whisper-lang` | `auto` | Spoken language (`auto`, `en`, `nl`, `de` …). A fixed language is faster and more accurate. |
-| `BRAIN_FFMPEG` | – | `ffmpeg` | ffmpeg binary, used to convert recordings for whisper |
-| `BRAIN_NUM_CTX` | `--num-ctx` | `8192` (installer: `4096` without a GPU) | Context window |
-| `BRAIN_NO_AGENTS` | `--no-agents` | unset | Any value disables scheduled agents |
-| `BRAIN_SERVER` | `--server` | `http://127.0.0.1:7777` | Client commands only: which server to talk to |
+**Install it as an app:** Android Chrome → menu → *Install app*; iPhone
+Safari → Share → *Add to Home Screen*; desktop Chrome/Edge → the install
+icon. The installed app has shortcuts (Capture, Voice memo, Ask, Inbox), shows
+up in the share sheet on Android, and keeps opening when the VPN is down.
+Notifications, the microphone and installing need HTTPS (see below);
+everything else works over plain HTTP on a private network.
 
-**Using your Mac's Ollama from the server:** on the Mac run
-`OLLAMA_HOST=0.0.0.0 ollama serve`, then set `OLLAMA_URL=http://<mac-vpn-ip>:11434`
-in `brain.env`.
+## Optional: Mac and Android apps
 
-The HTTP API is documented in [`docs/API.md`](docs/API.md).
+Both apps are clients only: nothing runs on the device, and everything they
+show comes from the server.
 
-## Models, vision and audio
+**Mac** (macOS 14+, Apple silicon): `cd macos && ./build.sh --install`, open
+**Second Brain**, then Settings (⌘,) → server URL + token. Menu-bar quick
+capture (⇧⌘K), command palette (⌘K), Inbox, graph, voice dictation. The
+globe button in the sidebar opens the web app for email and backups.
+**Pair a phone…** shows a QR code the Android app scans, so the token is
+never typed.
 
-**Switching models.** Mac → Settings → *AI models*, Android → Settings → *AI
-models*, or `brain models chat <name>` on the server. The lists show what
-Ollama has installed on the server and what each model can do, so you can't
-pick an embedding model for chat or a text-only model for images. The switch
-applies at once for every device and survives restarts: it's saved in
-`<vault>/.brain/settings.json`, which overrides `brain.env` (delete the file
-to go back to `brain.env`). Install more models on the server with
-`ollama pull <model>`; they appear in the apps straight away.
+**Android** (10+): install `SecondBrain-<version>.apk` from the
+[latest release](../../releases), then Settings → **Scan pairing code from
+the Mac** (or type the URL and token). Includes:
+- Share sheet: share text, links (clipped), photos, recordings, PDFs.
+- Home-screen **widget** (Note / Voice memo) and a **quick-settings tile**.
+- Live updates while open; optional agent notifications (checked every 15
+  minutes, no extra app).
 
-```bash
-brain models                         # what's installed and in use
-brain models chat qwen3:8b-instruct  # switch the chat model
-brain models vision qwen3-vl:4b      # or: brain models vision auto
-```
+Android allows plain `http://` only to private and VPN addresses (`10.x`,
+`172.16–31.x`, `192.168.x`, `100.64.0.0/10`).
 
-**Vision.** Attach a photo in chat (paperclip / photo button, or drag one onto
-the Mac window) to ask about it. Photos added to a capture, or shared from
-the gallery to Second Brain on Android, are stored in `attachments/` and get
-an **Image description**: a summary, the details, and any readable text
-(receipts, whiteboards, screenshots, documents), so search and chat can find
-them later. Apps shrink photos to 1280 px before uploading. Good small vision
-models: `qwen3-vl:4b` (3.3 GB) or `gemma3:4b`; on a CPU-only server a
-description takes about a minute.
+## Daily briefing, inbox sorting and web clips
 
-**Audio.** Record a voice memo in the capture window (Mac and Android) or share
-an audio file to Second Brain. The server converts it with ffmpeg and
-transcribes it with whisper.cpp; the transcript lands in the note, and a memo
-with no typed text is titled from its first sentence. Nothing leaves your
-server. Dictation (the mic button) is separate and runs on the device:
-Apple's on-device recognizer on the Mac, and on Android the on-device
-recognizer (Android 12+) or the offline speech service, controlled by
-Settings → *On-device dictation only*. Both apps can read answers aloud.
+**Daily briefing.** The *Daily Briefing* agent (added to every vault, on by
+default) writes `daily/<date> Today ….md` each morning at 07:00: the top three
+things for today, what came in (grouped by theme, with links), email that
+needs you, how many notes wait in the inbox, and your most important open
+tasks. Change the time or instructions in Agents. It only reads your own
+notes.
 
-**Audio in "This Mac" mode:** `brew install whisper-cpp ffmpeg`, then download
-the model where the app looks for it:
+**Inbox sorting.** Every capture lands in `inbox/`. In the background, the
+AI suggests a folder (preferring ones you already have), tags and a title.
+**File** moves the note there; **Change** lets you edit the suggestion first.
+Reserved folders (`agents`, `attachments`, `daily`, `email`, `inbox`) are
+never suggested.
 
-```bash
-mkdir -p ~/Library/Application\ Support/SecondBrain
-curl -L -o ~/Library/Application\ Support/SecondBrain/ggml-base.bin \
-  https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin
-```
+**Web clips and PDFs.** A capture that's only a link becomes a clip in
+`clips/`: the server fetches the page, keeps its readable text and writes a
+TL;DR, key points and "worth remembering". A link to a PDF stores the PDF in
+`attachments/` and reads it with `pdftotext`. PDFs attached to a capture are
+summarized the same way. Scanned PDFs have no text layer; send them as photos
+instead.
+
+## Email
+
+Settings → **Email** in the web app. The server:
+
+1. Checks the mailbox over IMAP every few minutes, **read-only** (nothing is
+   marked as read or moved).
+2. Saves each new message as a note in `email/` without the quoted thread,
+   with an AI **summary**, **action items** and whether it **needs a reply**
+   (tagged `needs-reply`). The briefing lists those.
+3. On request (**Draft reply** on an email note), writes a reply from the
+   email, your related notes and your instructions, and saves it in your
+   mailbox's **Drafts** folder. Review and send it from your normal mail app.
+   **Second Brain never sends mail.**
+
+| Provider | IMAP server | Notes |
+|---|---|---|
+| Spacemail (Spaceship) | `mail.spacemail.com`, SSL/TLS, 993 | Full address as username |
+| Gmail / Google Workspace | `imap.gmail.com`, 993 | Needs 2-step verification and an [app password](https://myaccount.google.com/apppasswords) |
+| Outlook / Microsoft 365 | `outlook.office365.com`, 993 | Only if your tenant still allows IMAP with an app password |
+| Fastmail, iCloud, Zoho, cPanel hosts … | see your provider | App password where offered |
+
+The first check imports the last 7 days (configurable). Add senders to
+*Skip* (e.g. `noreply@`, `newsletter`) to save AI time. The password is
+stored only on the server in `<vault>/.brain/secrets.json` (mode 600), never
+returned by the API and never included in backups.
 
 ## Agents
 
-Each agent is a note in `agents/`. Its frontmatter is the configuration and
-its body is the standing instructions. Edit it in the Mac app (Agents),
-Obsidian or vim; changes apply on the next run.
+Each agent is a note in `agents/`: the frontmatter configures it and the body
+is its standing instructions. Edit them in the web app, the Mac app, Obsidian
+or vim.
 
 ```markdown
 ---
 title: Competitor Watch
-kind: research          # research | muse | prompt
-every: 6h               # 30m, 2h, daily, weekly …
-max_items: 5
+kind: research          # research | muse | prompt | briefing
+every: 6h               # 30m, 2h, daily, weekly …   or:  at: "07:00"
+max_items: 3
 sources:
   - https://competitor.com/blog/feed
   - https://www.reddit.com/r/yourindustry/.rss
@@ -283,167 +269,256 @@ Our company sells … to …. Flag pricing changes and new offers.
 
 | Kind | What it does | Writes to |
 |---|---|---|
-| `research` | Pulls RSS/Atom feeds, reads each new article, writes a briefing note (TL;DR, key points, why it matters, content angles) | `feed/` |
-| `muse` | Reads the last `lookback` of notes and proposes ideas, citing the notes behind each | `ideas/` |
-| `prompt` | Searches your brain for `query`, then follows the instructions (weekly brief, pipeline review, SOP drafts …) | `reports/` |
+| `research` | Reads new items from RSS/Atom feeds and writes a briefing per article (TL;DR, key points, why it matters, content angles) | `feed/` |
+| `muse` | Reads recent notes and proposes ideas, citing the notes behind each | `ideas/` |
+| `prompt` | Searches your notes for `query`, then follows the instructions (weekly brief, pipeline review …) | `reports/` |
+| `briefing` | The morning summary described above | `daily/` |
 
-**First thing to do:** describe your company in the instructions of Oracle,
-Muse and Weekly Growth Brief, and replace Oracle's sources with feeds from
-your industry. Until then, the ideas will be generic.
+`at: "HH:MM"` runs an agent once a day at that time; otherwise `every` sets
+the interval. Starter agents (Oracle, Muse, Weekly Growth Brief) are
+**paused** until you describe your business in their instructions.
+Guardrails: research only summarizes text it actually fetched; one agent runs
+at a time; feed failures are reported with the run.
 
-Built-in guardrails:
-- Research agents only summarize text they actually fetched. Headline-only items are saved as links, with no AI summary.
-- One agent runs at a time, to protect an 8 GB machine.
-- Agent-written checkboxes don't flood your to-do list.
+## Models, vision and audio
+
+Settings → **AI models** (web, Mac, Android) or `brain models` on the server:
+
+| Role | Used for | Suggested on a CPU |
+|---|---|---|
+| Chat | Ask, reply drafts | `qwen3:4b-instruct`; 7–8B instruct on 16 GB |
+| Background work | Agents, inbox sorting, clip/PDF and email summaries | `qwen3:1.7b` or `llama3.2:3b` (much faster) |
+| Vision | Photo descriptions, image questions | `qwen3-vl:4b`, `gemma3:4b` |
+| Embeddings | Semantic search (`BRAIN_EMBED_MODEL`) | `nomic-embed-text` |
+
+Choices apply at once to every device and are saved in
+`<vault>/.brain/settings.json`. Install more with `ollama pull <model>`.
+
+**Photos** captured or shared get an *Image description* with any readable
+text. **Voice memos** (recorded in the web app, the Mac app or Android, or an
+audio file) are converted with ffmpeg and transcribed by whisper.cpp on the
+server; a memo with no typed text is titled from its first sentence.
+
+## Making background work fast
+
+On a CPU, reading the prompt is most of the time an agent takes. 0.3:
+
+- uses the **Background work** model for agents, sorting and summaries, so a
+  1–2B model can do that while chat keeps the better model;
+- reads at most ~4,000 characters of each article and caps summary length;
+- keeps `BRAIN_NUM_CTX=4096` on GPU-less machines (installer default).
+
+A 1–2B background model is several times faster than a 4B one on the same
+CPU; summaries are a little plainer, which is usually a good trade for
+scheduled work.
+
+## Notifications
+
+You're told when an agent finishes (with how many notes), when your briefing
+is ready, and when something fails.
+
+- **Web app:** Settings → Notifications → *Turn on for this device* (needs
+  HTTPS). Uses standard Web Push: the server encrypts each message itself
+  (RFC 8291, VAPID keys in `.brain/push.json`); the browser's own push service
+  only delivers it.
+- **Android app:** Settings → *Tell me when agents finish*.
+- **ntfy** (optional): put a topic URL in Settings for any device with the
+  [ntfy](https://ntfy.sh) app or a self-hosted ntfy. Set `BRAIN_PUBLIC_URL`
+  so a tap opens the note.
+
+## HTTPS
+
+Mesh VPNs give your server a name but no publicly trusted certificate, and
+browsers only allow notifications, the microphone and app install on HTTPS
+pages. `sudo ./install.sh --with-https` creates a private certificate
+authority on the server and a certificate for its names and IPs, and serves
+HTTPS on port 7443 (plain HTTP on 7777 keeps working). Then, once per device:
+
+1. Download the certificate: `http://<server>:7777/ca.crt` (or Settings →
+   HTTPS in the web app).
+2. Install it:
+   - **Android:** Settings → Security → Encryption & credentials → Install a
+     certificate → CA certificate.
+   - **Mac:** open it, then in Keychain Access set it to *Always Trust*.
+   - **iPhone/iPad:** install the profile, then Settings → General → About →
+     Certificate Trust Settings → enable it.
+   - **Windows:** double-click → Install → Local machine → *Trusted Root
+     Certification Authorities*.
+3. Open `https://<server>:7443`.
+
+The CA key never leaves `/etc/brain/tls` (root only). Re-running the
+installer renews the server certificate and keeps the CA, so devices don't
+need to trust a new one. Have a real domain? Point `BRAIN_TLS_DIR` at a
+directory with a `server.crt`/`server.key` from Let's Encrypt (e.g. certbot
+with a DNS challenge) instead.
+
+## Themes
+
+Settings → **Theme**. The choice is stored on the server, so it restyles the
+web, Mac and Android apps together. Built in: Neon Command, Midnight,
+Dracula, Nord, Forest, Synthwave, Solarized Dark, High Contrast, Daylight,
+Paper and Solarized Light. Add your own as a JSON file on the server; see
+[`docs/THEMES.md`](docs/THEMES.md).
+
+## Backups and history
+
+Every night (03:00 by default; Settings → Backups) the server commits the
+vault to a git repository inside it. Every note's **History** shows its
+versions; **Restore** puts one back (after backing up the current one, so a
+restore can be undone). `.brain/` (index, settings, secrets) is excluded.
+
+**Off-site copy:** add a remote named `origin`, and each snapshot is pushed:
+
+```bash
+sudo -u brain git -C /srv/brain/vault remote add origin git@github.com:you/brain-backup.git   # a PRIVATE repo
+sudo -u brain mkdir -p -m 700 /srv/brain/.ssh
+sudo -u brain ssh-keygen -t ed25519 -f /srv/brain/.ssh/id_ed25519 -N ''   # add the .pub as a deploy key with write access
+```
+
+Also back up `/etc/brain/brain.env` (your token) and, if you publish the
+Android app, its signing key.
+
+## Configuration reference
+
+`/etc/brain/brain.env`; after editing, `sudo systemctl restart brain`. Each has
+a `brain serve` flag too.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `BRAIN_VAULT` | `/srv/brain/vault` | Markdown vault |
+| `BRAIN_ADDR` | `0.0.0.0:7777` | HTTP listen address |
+| `BRAIN_TOKEN` | generated | Bearer token; **required** off localhost |
+| `BRAIN_TLS_DIR` | empty | Directory with `server.crt`/`server.key` (and `ca.crt`); turns HTTPS on |
+| `BRAIN_TLS_ADDR` | `0.0.0.0:7443` | HTTPS listen address |
+| `BRAIN_PUBLIC_URL` | empty | How devices reach the web app, for links in ntfy notifications |
+| `OLLAMA_URL` | `http://127.0.0.1:11434` | Ollama endpoint (can be another machine) |
+| `BRAIN_CHAT_MODEL` | `qwen3:4b-instruct` | Chat model until one is picked in Settings |
+| `BRAIN_VISION_MODEL` | empty | Vision model until one is picked |
+| `BRAIN_EMBED_MODEL` | `nomic-embed-text` | Embeddings; changing it re-embeds everything once |
+| `BRAIN_NUM_CTX` | `4096` without a GPU | Context window |
+| `BRAIN_WHISPER_MODEL` | empty (audio off) | whisper.cpp model file |
+| `BRAIN_WHISPER`, `BRAIN_FFMPEG`, `BRAIN_PDFTOTEXT` | on PATH | Tool paths |
+| `BRAIN_WHISPER_LANG` | `auto` | Spoken language (`en`, `nl` …) |
+| `BRAIN_NO_AGENTS` | unset | Any value disables scheduled agents |
+
+The HTTP API is documented in [`docs/API.md`](docs/API.md).
 
 ## CLI and terminal app
 
 ```bash
 brain tui                                   # full-screen terminal app (works over SSH)
-brain capture "call the supplier about Q4 pricing - [ ] by Friday"
-echo "long text" | brain capture
+brain capture "call the supplier - [ ] by Friday"
+brain capture https://example.com/article   # web clip
 brain ask "what did Oracle find about pricing this week?"
 brain search "webinar"
-brain agents                                # list agents and their next run
-brain run Oracle                            # run one now
-brain models                                # list models; brain models chat|vision <name> to switch
-brain reindex                               # rebuild the search index from the vault
-brain version
+brain agents ; brain run "Daily Briefing"
+brain models ; brain models chat qwen3:8b-instruct
+brain tls --dir /etc/brain/tls my-server.netbird.cloud 100.64.1.2
+brain reindex ; brain version
 ```
 
-Client commands accept `--server URL` and `--token TOKEN`, or read
-`BRAIN_SERVER` / `BRAIN_TOKEN` from the environment.
+Client commands take `--server` / `--token` or `BRAIN_SERVER` / `BRAIN_TOKEN`.
 
 ## Upgrading
 
-- **Server:** get the new tarball, then run `sudo ./install.sh` again (with the
-  same flags, plus any new ones such as `--with-whisper`). Settings, token and
-  vault are kept; new settings are added to `brain.env` without touching yours.
-- **Mac:** `git pull && cd macos && ./build.sh --install`
-- **Android:** install the new APK over the old one. Updates only install if both
-  are signed with the **same key** (see [Backups](#backups)).
-
-## Backups
-
-| What | Where | Why |
-|---|---|---|
-| Your notes | `/srv/brain/vault` (server) or `~/Brain` (Mac) | Everything you've written. Plain Markdown, so any file backup or git works. The `.brain/` folder is just the index and can be rebuilt with `brain reindex`. |
-| Server settings + token | `/etc/brain/brain.env` | Losing it means issuing a new token to every app. |
-| Android signing key | `android/keystore/` + `android/keystore.properties` | **Kept out of git on purpose.** Without it you can't publish updates that install over the existing app; users would have to uninstall and lose app data. |
+- **Server:** new tarball, then `sudo ./install.sh` again with your flags.
+  Settings, token and notes are kept. 0.3 adds the web app, so after
+  upgrading just open the server's address in a browser.
+- **Mac:** `git pull && cd macos && ./build.sh --install`. 0.3 removed the
+  Mac app's built-in "This Mac" server: point it at your server instead.
+- **Android:** install the new APK over the old one (same signing key).
 
 ## Uninstalling
-
-Server:
 
 ```bash
 sudo systemctl disable --now brain
 sudo rm -f /etc/systemd/system/brain.service /usr/local/bin/brain /usr/local/bin/whisper-cli /etc/profile.d/brain.sh
 sudo systemctl daemon-reload
-# Only when you're sure; this deletes your notes and token:
+# Only when you're sure; this deletes your notes, token and certificates:
 sudo rm -rf /srv/brain /etc/brain && sudo userdel brain
-# If installed with --laptop:
-sudo rm /etc/systemd/logind.conf.d/50-brain-server.conf
-sudo systemctl unmask sleep.target suspend.target hibernate.target hybrid-sleep.target
 ```
-
-Mac: delete `/Applications/Second Brain.app` (your vault in `~/Brain` stays).
 
 ## Security
 
-- The API requires `Authorization: Bearer <token>` whenever a token is set, and
-  the server **refuses to listen on a non-localhost address without one**.
-- The token is 256 bits from `/dev/urandom`, stored root-only in `/etc/brain/brain.env`.
-- The systemd service runs as an unprivileged `brain` user with `NoNewPrivileges`,
+- Every `/api/` request needs `Authorization: Bearer <token>`; the server
+  refuses to listen off localhost without one. The token is 256 random bits.
+  The web app's files are public (they contain no data).
+- The service runs as an unprivileged user with `NoNewPrivileges`,
   `ProtectSystem=strict`, `ProtectHome` and write access only to `/srv/brain`.
-- Traffic is plain HTTP. Keep port 7777 on a private network or VPN (Tailscale,
-  NetBird, WireGuard), or put it behind a TLS reverse proxy. Don't expose it to
-  the internet directly. To restrict it, set `BRAIN_ADDR` to the VPN IP or
-  firewall it: `sudo ufw allow in on <vpn-interface> to any port 7777`.
-- Never commit `brain.env`, `android/keystore/` or `android/keystore.properties`;
-  `.gitignore` already excludes the latter two.
+- Keep ports 7777/7443 on a private network or VPN; don't expose them to the
+  internet.
+- Web clips refuse loopback and link-local addresses, so a link can't make
+  the server read its own services (Ollama, cloud metadata).
+- The web app sets a strict Content-Security-Policy, renders Markdown with
+  everything escaped and only allows `http(s)`/`mailto` links.
+- The email password and push keys live in `<vault>/.brain/` (mode 600) and
+  are never returned by the API or committed to backups. Email is read-only;
+  replies are only ever saved as drafts.
+- Never commit `brain.env`, `android/keystore/` or `android/keystore.properties`.
 
 ## Troubleshooting
 
 | Symptom | Fix |
 |---|---|
-| `✗ brain server failed to start` | `journalctl -u brain -n 50`. Usually a bad value in `brain.env` or port 7777 already in use. |
-| `refusing to listen on a non-local address without BRAIN_TOKEN set` | Set `BRAIN_TOKEN` in `brain.env`, or bind to `127.0.0.1`. |
-| Log shows `warning: … search falls back to keywords` | Ollama is unreachable or a model is missing: `curl $OLLAMA_URL/api/tags`, then `ollama pull qwen3:4b-instruct && ollama pull nomic-embed-text`. |
-| Apps say *unauthorized* | The token doesn't match `brain.env`; re-copy it, with no spaces. |
-| Android refuses the URL | `http://` is only allowed to private/VPN addresses; use the LAN/VPN IP or HTTPS. |
-| Android "App not installed" on update | The APK was signed with a different key; restore the original keystore. |
-| Agents produce nothing | They start paused. Add instructions and set `enabled: true`. |
-| Replies are very slow | CPU-only server: keep `BRAIN_NUM_CTX=4096` and an *instruct* (non-thinking) 4B model, or point `OLLAMA_URL` at a faster machine. |
-| Search misses new notes | `brain reindex`, or `POST /api/sync`. |
-| Photos say *No vision model* | Pick one in Settings → AI models, or `ollama pull qwen3-vl:4b` on the server first. |
-| Voice memos say *audio transcription is off* | Re-run the installer with `--with-whisper` (server) or see *Audio in "This Mac" mode*. |
-| Transcripts in the wrong language | Set `BRAIN_WHISPER_LANG=en` (or yours) in `brain.env`; `base` is weaker at guessing, try `--whisper-model=small`. |
-| Search got worse after changing `BRAIN_EMBED_MODEL` | Re-embedding runs in the background; watch `pending_embeds` in `/api/status`. |
+| `✗ brain server failed to start` | `journalctl -u brain -n 50` |
+| Browser/app times out | Device not on the VPN, or the VPN policy doesn't allow 7777/7443 to the server |
+| *Unauthorized* | Compare the token's **check** code (web: login screen; Mac: Settings; Android: under the token field) with another device's. Use **Pair a phone…** to avoid typing it. |
+| Notifications / Record button don't work in the browser | The page isn't HTTPS; see [HTTPS](#https) |
+| HTTPS warning in the browser | The device doesn't trust `ca.crt` yet, or you used a name not in the certificate (`--https-names=…`) |
+| Inbox shows *Waiting for a suggestion* for long | The AI is busy (agents run first); a smaller Background work model helps |
+| Clip says *almost no readable text* | The page needs a login or JavaScript; paste the text instead |
+| PDF says *no text layer* | It's a scan: share it as photos |
+| Email *login failed* | Use an app password; check host/port/security in Settings → Email → Test connection |
+| No email notes appear | `last_error` in Settings → Email; the mailbox name is case-sensitive (`INBOX`) |
+| Backups say *git isn't installed* | `sudo apt install git` (the installer does this) |
+| Agents produce nothing | They start paused: add instructions and enable them |
+| Replies are slow | CPU server: small Background work model, `BRAIN_NUM_CTX=4096`, instruct (non-thinking) models |
+| Android "App not installed" on update | The APK was signed with a different key; uninstall once |
 
 ## Building from source
 
-Toolchain: Go 1.26+, Swift (Xcode CLT) for the Mac app, JDK 17+ and the
-Android SDK (`ANDROID_HOME`) for Android.
+Go 1.26+; Swift (Xcode Command Line Tools) for Mac; JDK 17+ and the Android
+SDK for Android.
 
 ```bash
-# Server
-cd server
-make test                  # go vet + tests
-make build                 # ./brain for this machine
-make run                   # serve with ~/Brain as the vault
-make package               # → dist/brain-ubuntu-0.2.0.tar.gz (amd64 + arm64 + installer)
-
-# Mac app
-cd macos && ./build.sh     # → macos/dist/Second Brain.app (add --install for /Applications)
-
-# Android
-cd android && ./gradlew test assembleRelease
-# → app/build/outputs/apk/release/app-release.apk
+cd server && make test && make package     # → dist/brain-ubuntu-<version>.tar.gz
+cd macos && ./build.sh                       # → macos/dist/Second Brain.app
+cd android && ./gradlew test assembleRelease # → app/build/outputs/apk/release/app-release.apk
 ```
 
-Release APKs are signed using `android/keystore.properties`
-(`storeFile`, `storePassword`, `keyAlias`, `keyPassword`), which you create
-yourself and never commit.
+The web app is plain HTML/CSS/JavaScript in `server/internal/webui/static/`,
+embedded in the binary; there's no build step. Release APKs are signed with
+`android/keystore.properties` (`storeFile`, `storePassword`, `keyAlias`,
+`keyPassword`), which you create and never commit.
 
 ### Publishing a release
 
 ```bash
-V=0.2.0
+V=0.3.0
 cd server && make package && cd ..
 cp android/app/build/outputs/apk/release/app-release.apk SecondBrain-$V.apk
 shasum -a 256 server/dist/brain-ubuntu-$V.tar.gz SecondBrain-$V.apk > SHA256SUMS.txt
-gh release create v$V server/dist/brain-ubuntu-$V.tar.gz SecondBrain-$V.apk SHA256SUMS.txt \
-  --title "Second Brain $V" --notes-file -
+gh release create v$V server/dist/brain-ubuntu-$V.tar.gz SecondBrain-$V.apk SHA256SUMS.txt --title "Second Brain $V"
 ```
 
 ## Repository layout
 
 ```
-server/   Go: cmd/brain (serve, tui, CLI) · internal/{vault,index,brain,ai,agents,api,client,tui}
-          deploy/ install.sh + brain.service · Makefile
-macos/    SwiftUI app (Swift Package) · build.sh bundles the Go server into the .app
-android/  Kotlin + Jetpack Compose app (Gradle)
-docs/     HTTP API reference
+server/   Go: cmd/brain · internal/{vault,index,brain,ai,agents,api,mail,push,tlsutil,web,webui,audio,client,tui}
+          internal/webui/static: the web app · deploy/: install.sh, brain.service
+macos/    SwiftUI client (Swift Package)
+android/  Kotlin + Jetpack Compose client
+docs/     API.md (HTTP API) · THEMES.md (custom themes)
 ```
 
-## Design
+## Contributing
 
-Both apps share one "Neon Command" design system: near-black surfaces, neon
-accents with one colour per area (cyan research, amber ideas, violet agents,
-magenta chat, lime capture), chamfered panels and monospace HUD labels.
-Tokens live in `macos/Sources/SecondBrain/Support/Theme.swift` and
-`android/app/src/main/java/com/secondbrain/android/ui/Theme.kt`.
+Issues and pull requests are welcome. Please run `make test` and
+`go test -race ./...` (server) and `./gradlew test` (Android), and keep the
+web app dependency-free.
+Ideas that fit: more agent kinds, CalDAV calendars in the briefing, more
+themes.
 
-## Hardware notes
+## License
 
-**Dell Latitude 3440 (server):** 13th-gen Intel, no discrete GPU, so the AI
-runs on the CPU. Expect roughly 5–10 tokens/second from `qwen3:4b-instruct`,
-which is fine for scheduled agents and a few seconds slower than the Mac for
-chat. The installer sets `BRAIN_NUM_CTX=4096` on GPU-less machines to keep
-prompts fast. With 16 GB of RAM you can try a 7–8B instruct model for better
-writing; with 8 GB, stay at 4B.
-
-**M1, 8 GB (development Mac):** `qwen3:4b-instruct` answers in a few seconds.
-Avoid reasoning ("thinking") models such as plain `qwen3:4b` for agents: one
-took about 2.5 minutes to say hello. On 16 GB+, try a 7–8B instruct model:
-set `BRAIN_CHAT_MODEL=…` on the server, or Settings → Chat model on the Mac.
+[MIT](LICENSE). Free to use, change and share, including commercially.

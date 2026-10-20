@@ -78,6 +78,20 @@ struct APIClient {
 
     func health() async throws { _ = try await perform(request("GET", "health")) }
     func dashboard() async throws -> Dashboard { try await send(request("GET", "dashboard"), as: Dashboard.self) }
+    func themes() async throws -> ThemesResponse { try await send(request("GET", "themes"), as: ThemesResponse.self) }
+    func setTheme(_ id: String) async throws {
+        _ = try await send(request("PUT", "settings", body: ["theme": id]), as: Empty.self)
+    }
+    struct PairCode: Decodable { var code: String; var expires_in: Int }
+    func pairStart() async throws -> PairCode { try await send(request("POST", "pair/start"), as: PairCode.self) }
+    func inbox() async throws -> InboxResponse { try await send(request("GET", "inbox"), as: InboxResponse.self) }
+    func file(_ path: String, folder: String, tags: [String], title: String) async throws {
+        struct Body: Encodable { var path, folder: String; var tags: [String]; var title: String }
+        _ = try await send(request("POST", "inbox/file", body: Body(path: path, folder: folder, tags: tags, title: title)), as: Empty.self)
+    }
+    func suggestAll() async throws {
+        _ = try await send(request("POST", "inbox/suggest", body: [String: String]()), as: Empty.self)
+    }
     func notes(prefix: String = "") async throws -> [NoteSummary] {
         try await send(request("GET", "notes", query: ["prefix": prefix, "limit": "2000"]), as: [NoteSummary].self)
     }

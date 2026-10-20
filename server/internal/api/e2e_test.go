@@ -25,6 +25,7 @@ import (
 	"github.com/secondbrain/server/internal/brain"
 	"github.com/secondbrain/server/internal/index"
 	"github.com/secondbrain/server/internal/vault"
+	"github.com/secondbrain/server/internal/webui"
 )
 
 const token = "test-token"
@@ -80,6 +81,12 @@ func fakeOllama(t *testing.T, chatCalls *int, mu *sync.Mutex, chatModels *[]stri
 			*chatCalls++
 			*chatModels = append(*chatModels, in.Model)
 			mu.Unlock()
+			// Background jobs get canned answers in the shape they ask for.
+			if reply := canned(in.Messages[0].Content); reply != "" {
+				json.NewEncoder(w).Encode(map[string]any{"message": map[string]string{"content": reply}, "done": false})
+				json.NewEncoder(w).Encode(map[string]any{"message": map[string]string{"content": ""}, "done": true})
+				return
+			}
 			last := in.Messages[len(in.Messages)-1].Content
 			if len(in.Messages[len(in.Messages)-1].Images) > 0 {
 				last = "I see a red bicycle. Text in image: SALE"
@@ -95,6 +102,20 @@ func fakeOllama(t *testing.T, chatCalls *int, mu *sync.Mutex, chatModels *[]stri
 			http.NotFound(w, r)
 		}
 	}))
+}
+
+func canned(system string) string {
+	switch {
+	case strings.Contains(system, "You file notes"):
+		return "Sure! ```json\n{\"folder\": \"Clients\", \"tags\": [\"Acme\", \"#Invoice\", \"inbox\"], \"title\": \"Acme invoice\"}\n```"
+	case strings.Contains(system, "triage the user's business email"):
+		return "## Summary\nJane asks if Thursday works for the quote.\n## Action items\n- [ ] Confirm Thursday\n## Needs reply\nyes, she asked a question"
+	case strings.Contains(system, "You summarize documents"):
+		return "## TL;DR\nA document about salon pricing.\n## Key points\n- Prices rose 5%\n## Worth remembering\nNone"
+	case strings.Contains(system, "email replies"):
+		return "Hi Jane,\n\nThursday works. I'll send the quote by noon."
+	}
+	return ""
 }
 
 func fakeFeed(t *testing.T) *httptest.Server {
@@ -157,7 +178,7 @@ func setupWith(t *testing.T, configure func(*brain.Brain)) *env {
 	t.Cleanup(cancel)
 	b.Start(ctx)
 	runner := agents.NewRunner(b) // scheduler not started: tests trigger runs
-	srv := httptest.NewServer((&api.Server{B: b, Agents: runner, Token: token}).Handler())
+	srv := httptest.NewServer((&api.Server{B: b, Agents: runner, Token: token, Web: webui.Handler()}).Handler())
 	t.Cleanup(srv.Close)
 	return &env{t: t, srv: srv, b: b, runner: runner, chats: &chats, mu: mu, chatModels: &chatModels}
 }
@@ -343,7 +364,8 @@ func TestAgentsEndToEnd(t *testing.T) {
 	var nr struct{ Note vault.Note }
 	e.do("GET", "/api/notes/agents/Oracle.md", nil, &nr)
 	nr.Note.Meta["enabled"] = true
-	nr.Note.Meta["sources"] = []string{feed.URL + "/rss"}
+	// The second feed is blocked (403), like a site that refuses bots.
+	nr.Note.Meta["sources"] = []string{feed.URL + "/rss", feed.URL + "/blocked"}
 	if code := e.do("PUT", "/api/notes/agents/Oracle.md", map[string]any{"title": nr.Note.Title, "tags": nr.Note.Tags, "body": nr.Note.Body, "meta": nr.Note.Meta}, nil); code != 200 {
 		t.Fatalf("save agent: %d", code)
 	}
@@ -357,7 +379,7 @@ func TestAgentsEndToEnd(t *testing.T) {
 		var last index.Run
 		waitFor(t, name+" run", func() bool {
 			runs := mustRuns(e, name)
-			if len(runs) > before && runs[0].Status != "running" {
+			if len(runs) > before && runs[0].Status != "running" && runs[0].Status != "queued" {
 				last = runs[0]
 				return true
 			}
@@ -369,6 +391,9 @@ func TestAgentsEndToEnd(t *testing.T) {
 	r := run("Oracle")
 	if r.Status != "ok" || len(r.Outputs) != 2 {
 		t.Fatalf("oracle run: %+v (want 2 notes: the story once, plus the paywalled link)", r)
+	}
+	if !strings.Contains(r.Message, "1 of 2 feeds failed") || !strings.Contains(r.Message, "403") {
+		t.Fatalf("a failing feed must be reported even when others work: %q", r.Message)
 	}
 	var feedNotes []index.Summary
 	e.do("GET", "/api/notes?prefix=feed/", nil, &feedNotes)
@@ -389,8 +414,8 @@ func TestAgentsEndToEnd(t *testing.T) {
 	}
 
 	// Second run: everything already seen, nothing new written.
-	if r := run("Oracle"); r.Status != "ok" || len(r.Outputs) != 0 {
-		t.Fatalf("second oracle run should find nothing new: %+v", r)
+	if r := run("Oracle"); r.Status != "ok" || len(r.Outputs) != 0 || !strings.Contains(r.Message, "no new articles") {
+		t.Fatalf("second oracle run should find nothing new, and say so: %+v", r)
 	}
 
 	// Paused agents still run on demand; Muse writes ideas, the prompt agent a report.

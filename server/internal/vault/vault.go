@@ -271,6 +271,7 @@ var attachmentTypes = map[string]string{
 	".m4a": "audio/mp4", ".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg",
 	".oga": "audio/ogg", ".opus": "audio/ogg", ".webm": "audio/webm", ".flac": "audio/flac",
 	".aac": "audio/aac", ".amr": "audio/amr", ".3gp": "audio/3gpp",
+	".pdf": "application/pdf",
 }
 
 // AttachmentType returns the MIME type for an attachment file name, or "" if

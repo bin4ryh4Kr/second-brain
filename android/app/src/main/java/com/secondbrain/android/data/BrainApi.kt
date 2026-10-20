@@ -32,6 +32,9 @@ class BrainApi(private val config: () -> ServerConfig, client: OkHttpClient? = n
         .build()
 
     // Chat answers come from a local model and can pause for a long time between tokens.
+    // The event stream sends a ping every 25 s; a minute of silence means it's dead.
+    private val events = http.newBuilder().readTimeout(70, TimeUnit.SECONDS).build()
+
     private val streaming = http.newBuilder().readTimeout(10, TimeUnit.MINUTES).writeTimeout(5, TimeUnit.MINUTES).build()
 
     // ---- Endpoints -------------------------------------------------------
@@ -124,6 +127,48 @@ class BrainApi(private val config: () -> ServerConfig, client: OkHttpClient? = n
             call.cancel()
         }
     }.flowOn(Dispatchers.IO)
+
+    /** Trades a 6-digit pairing code (shown on a signed-in device) for the API token. */
+    suspend fun pairClaim(code: String): String = post<PairBody, PairToken>(url("pair", "claim"), PairBody(code)).token
+
+    suspend fun themes(): ThemesResponse = get(url("themes"))
+
+    suspend fun setTheme(id: String) {
+        decode<Unit>(send(request(url("settings")).put(json.encodeToString(ThemeBody(id)).toRequestBody(JSON)).build()))
+    }
+
+    suspend fun inbox(): InboxResponse = get(url("inbox"))
+
+    suspend fun fileNote(path: String, s: Suggestion) {
+        post<FileBody, Unit>(url("inbox", "file"), FileBody(path, s.folder, s.tags, s.title))
+    }
+
+    suspend fun suggestAll() {
+        post<PathBody, Unit>(url("inbox", "suggest"), PathBody())
+    }
+
+    /**
+     * Follows the server's live event stream (Server-Sent Events) until it
+     * ends or the coroutine is cancelled, calling [onEvent] with each event
+     * type ("note", "run", "settings" …).
+     */
+    suspend fun events(onEvent: (String) -> Unit) = withContext(Dispatchers.IO) {
+        val call = events.newCall(request(url("events")).get().build())
+        val cancel = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.invokeOnCompletion { call.cancel() }
+        try {
+            call.execute().use { resp ->
+                if (!resp.isSuccessful) throw error(resp)
+                val source = resp.body!!.source()
+                while (true) {
+                    val line = source.readUtf8Line() ?: break
+                    if (line.startsWith("event:")) onEvent(line.removePrefix("event:").trim())
+                }
+            }
+        } finally {
+            cancel?.dispose()
+            call.cancel()
+        }
+    }
 
     // ---- Plumbing --------------------------------------------------------
 

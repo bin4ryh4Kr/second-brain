@@ -62,6 +62,7 @@ import kotlinx.coroutines.launch
 class DashboardViewModel(
     private val api: BrainApi,
     config: kotlinx.coroutines.flow.StateFlow<com.secondbrain.android.data.ServerConfig>,
+    tick: kotlinx.coroutines.flow.StateFlow<Int>,
 ) : ViewModel() {
     val state = MutableStateFlow<Load<Dashboard>>(Load.Loading)
     val refreshing = MutableStateFlow(false)
@@ -69,7 +70,11 @@ class DashboardViewModel(
 
     // Load now, and again whenever the server URL or token is changed in
     // Settings (on first launch the screen exists before Settings is filled).
-    init { viewModelScope.launch { config.collect { refresh() } } }
+    init {
+        viewModelScope.launch { config.collect { refresh() } }
+        // Live updates: reload when the server reports a change.
+        viewModelScope.launch { tick.collect { if (state.value is Load.Ok) refresh() } }
+    }
 
     fun refresh() = viewModelScope.launch {
         refreshing.value = state.value is Load.Ok
@@ -93,7 +98,7 @@ class DashboardViewModel(
 fun MissionControlScreen(onOpen: (String) -> Unit, onSettings: () -> Unit, onGo: (String) -> Unit = {}) {
     val app = LocalContext.current.brain
     val api = app.api
-    val vm: DashboardViewModel = viewModel { DashboardViewModel(api, app.settings.config) }
+    val vm: DashboardViewModel = viewModel { DashboardViewModel(api, app.settings.config, app.live.tick) }
     val state by vm.state.collectAsStateWithLifecycle()
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
@@ -293,6 +298,7 @@ fun RunRow(run: Run, onOpen: (String) -> Unit) {
     val color = when (run.status) {
         "error" -> Neon.Red
         "running" -> Neon.Cyan
+        "queued" -> Neon.Amber
         else -> Neon.Lime
     }
     Row(Modifier.fillMaxWidth().clickable { run.outputs.firstOrNull()?.let(onOpen) }.padding(vertical = 6.dp),

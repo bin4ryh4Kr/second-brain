@@ -28,6 +28,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +49,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun AgentsScreen(onOpen: (String) -> Unit) {
     val api = LocalContext.current.brain.api
+    val live by LocalContext.current.brain.live.tick.collectAsState()
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var agents by remember { mutableStateOf<Load<List<Agent>>>(Load.Loading) }
@@ -55,13 +57,13 @@ fun AgentsScreen(onOpen: (String) -> Unit) {
     var refreshing by remember { mutableStateOf(false) }
     var reload by remember { mutableStateOf(0) }
 
-    LaunchedEffect(reload) {
+    LaunchedEffect(reload, live) {
         agents = runCatching { api.agents() }.fold({ Load.Ok(it) }, { Load.Failed(it.friendly()) })
         runs = runCatching { api.runs(limit = 20) }.getOrDefault(runs)
         refreshing = false
     }
     // While anything is running, poll so the card flips back when it finishes.
-    val anyRunning = (agents as? Load.Ok)?.value?.any { it.running } == true
+    val anyRunning = (agents as? Load.Ok)?.value?.any { it.running || it.queued } == true
     LaunchedEffect(anyRunning, reload) {
         if (anyRunning) { delay(3000); reload++ }
     }
@@ -115,6 +117,7 @@ private fun AgentCard(a: Agent, onRun: () -> Unit, onOpen: (String) -> Unit) {
                 )
             }
             if (a.running) CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp, color = Neon.Lime)
+            else if (a.queued) Text("QUEUED", color = Neon.Amber, style = MaterialTheme.typography.labelLarge)
             else Box(Modifier.glow(color, 8.dp).background(color, chamfer(7.dp))
                 .clickable(enabled = a.error.isEmpty(), onClick = onRun).padding(horizontal = 14.dp, vertical = 9.dp)) {
                 Text("▶ RUN", color = Neon.Void, style = MaterialTheme.typography.labelLarge)

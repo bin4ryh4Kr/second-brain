@@ -1,28 +1,43 @@
 import SwiftUI
 
-/// "Neon Command" design tokens. Every view takes its colours, type and
-/// shapes from here so the whole app can be retuned in one place.
+/// Design tokens. Every view takes its colours, type and shapes from here.
+/// The colours come from the theme chosen on the brain server (GET
+/// /api/themes), so one choice restyles the web, Mac and Android apps; the
+/// defaults are the original "Neon Command" theme.
 enum Neon {
-    // Surfaces (darkest → lightest)
-    static let void = Color(hex: 0x05060B)
-    static let base = Color(hex: 0x090B14)
-    static let panel = Color(hex: 0x0E1120)
-    static let raised = Color(hex: 0x151A2E)
-    static let line = Color(hex: 0x23294A)
+    struct Palette: Equatable {
+        var void = 0x05060B, base = 0x090B14, panel = 0x0E1120, raised = 0x151A2E, line = 0x23294A
+        var cyan = 0x00E5FF, magenta = 0xFF2BD6, violet = 0x8B5CF6
+        var lime = 0x3DFF8A, amber = 0xFFB020, red = 0xFF3B5C, blue = 0x3D7BFF
+        var text = 0xE6ECFF, dim = 0x8A93B8, faint = 0x4A5278
+        var dark = true, glow = true, chamfer = true
+    }
 
-    // Accents
-    static let cyan = Color(hex: 0x00E5FF)
-    static let magenta = Color(hex: 0xFF2BD6)
-    static let violet = Color(hex: 0x8B5CF6)
-    static let lime = Color(hex: 0x3DFF8A)
-    static let amber = Color(hex: 0xFFB020)
-    static let red = Color(hex: 0xFF3B5C)
-    static let blue = Color(hex: 0x3D7BFF)
+    /// Set from the server's theme on the main thread; the root view is
+    /// rebuilt when it changes.
+    nonisolated(unsafe) static var palette = Palette()
+
+    // Surfaces (darkest → lightest)
+    static var void: Color { Color(hex: palette.void) }
+    static var base: Color { Color(hex: palette.base) }
+    static var panel: Color { Color(hex: palette.panel) }
+    static var raised: Color { Color(hex: palette.raised) }
+    static var line: Color { Color(hex: palette.line) }
+
+    // Accents (named after the Neon theme's colours; other themes map their
+    // primary, secondary, tertiary, success, warning, danger and info here)
+    static var cyan: Color { Color(hex: palette.cyan) }
+    static var magenta: Color { Color(hex: palette.magenta) }
+    static var violet: Color { Color(hex: palette.violet) }
+    static var lime: Color { Color(hex: palette.lime) }
+    static var amber: Color { Color(hex: palette.amber) }
+    static var red: Color { Color(hex: palette.red) }
+    static var blue: Color { Color(hex: palette.blue) }
 
     // Text
-    static let text = Color(hex: 0xE6ECFF)
-    static let dim = Color(hex: 0x8A93B8)
-    static let faint = Color(hex: 0x4A5278)
+    static var text: Color { Color(hex: palette.text) }
+    static var dim: Color { Color(hex: palette.dim) }
+    static var faint: Color { Color(hex: palette.faint) }
 
     static func mono(_ size: CGFloat, _ weight: Font.Weight = .medium) -> Font {
         .system(size: size, weight: weight, design: .monospaced)
@@ -44,6 +59,8 @@ enum Neon {
 }
 
 extension Color {
+    init(hex: Int, alpha: Double = 1) { self.init(hex: UInt32(truncatingIfNeeded: hex), alpha: alpha) }
+
     init(hex: UInt32, alpha: Double = 1) {
         self.init(.sRGB, red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255,
                   blue: Double(hex & 0xFF) / 255, opacity: alpha)
@@ -57,6 +74,9 @@ struct Chamfer: Shape, InsettableShape {
 
     func path(in r: CGRect) -> Path {
         let r = r.insetBy(dx: inset, dy: inset)
+        if !Neon.palette.chamfer {
+            return RoundedRectangle(cornerRadius: min(cut * 0.8, 12), style: .continuous).path(in: r)
+        }
         let c = min(cut, r.width / 3, r.height / 3)
         var p = Path()
         p.move(to: CGPoint(x: r.minX + c, y: r.minY))
@@ -88,6 +108,7 @@ struct NeonPanel: ViewModifier {
             .overlay(Chamfer(cut: cut).strokeBorder(accent.opacity(0.22), lineWidth: 1))
             .overlay(alignment: .topLeading) {
                 // Bright tick along the cut corner — the "HUD" detail.
+                if Neon.palette.chamfer {
                 Path { p in
                     p.move(to: CGPoint(x: 0, y: cut + 10))
                     p.addLine(to: CGPoint(x: 0, y: cut))
@@ -95,7 +116,8 @@ struct NeonPanel: ViewModifier {
                     p.addLine(to: CGPoint(x: cut + 18, y: 0))
                 }
                 .stroke(accent, lineWidth: 2)
-                .shadow(color: accent.opacity(0.8), radius: 4)
+                .glow(accent, radius: 3)
+                }
             }
     }
 }
@@ -105,7 +127,8 @@ extension View {
         modifier(NeonPanel(accent: accent, cut: cut, padding: padding))
     }
     func glow(_ color: Color, radius: CGFloat = 6) -> some View {
-        shadow(color: color.opacity(0.7), radius: radius).shadow(color: color.opacity(0.3), radius: radius * 2.5)
+        let on = Neon.palette.glow
+        return shadow(color: on ? color.opacity(0.7) : .clear, radius: radius).shadow(color: on ? color.opacity(0.3) : .clear, radius: radius * 2.5)
     }
 }
 
@@ -153,6 +176,13 @@ struct GridBackdrop: View {
     var body: some View {
         ZStack {
             Neon.base
+            if Neon.palette.glow { grid }
+        }
+        .ignoresSafeArea()
+    }
+
+    private var grid: some View {
+        ZStack {
             Canvas { ctx, size in
                 let step: CGFloat = 32
                 var grid = Path()
@@ -165,7 +195,22 @@ struct GridBackdrop: View {
             RadialGradient(colors: [Neon.violet.opacity(0.10), .clear], center: .topTrailing, startRadius: 0, endRadius: 700)
             RadialGradient(colors: [Neon.cyan.opacity(0.06), .clear], center: .bottomLeading, startRadius: 0, endRadius: 600)
         }
-        .ignoresSafeArea()
+    }
+}
+
+extension Neon.Palette {
+    /// Builds a palette from a server theme.
+    init(_ t: ThemeInfo) {
+        func c(_ key: String, _ def: Int) -> Int {
+            guard let s = t.colors[key], s.hasPrefix("#"), let v = Int(s.dropFirst(), radix: 16) else { return def }
+            return v
+        }
+        let d = Neon.Palette()
+        self.init(void: c("void", d.void), base: c("base", d.base), panel: c("panel", d.panel), raised: c("raised", d.raised),
+                  line: c("line", d.line), cyan: c("primary", d.cyan), magenta: c("secondary", d.magenta),
+                  violet: c("tertiary", d.violet), lime: c("success", d.lime), amber: c("warning", d.amber),
+                  red: c("danger", d.red), blue: c("info", d.blue), text: c("text", d.text), dim: c("dim", d.dim),
+                  faint: c("faint", d.faint), dark: t.dark, glow: t.glow, chamfer: t.shape == "chamfer")
     }
 }
 

@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"html"
 	"io"
-	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 	"time"
+
+	"github.com/secondbrain/server/internal/web"
 )
 
 type Item struct {
@@ -53,30 +53,8 @@ type rssItem struct {
 	Date        string `xml:"date"` // dc:date
 }
 
-var httpClient = &http.Client{Timeout: 25 * time.Second}
-
-const userAgent = "Mozilla/5.0 (compatible; SecondBrain/0.1; personal research reader)"
-
-func get(ctx context.Context, url string, max int64) ([]byte, string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, "", err
-	}
-	req.Header.Set("User-Agent", userAgent)
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return nil, "", err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, "", fmt.Errorf("GET %s: %s", url, resp.Status)
-	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, max))
-	return data, resp.Header.Get("Content-Type"), err
-}
-
 func FetchFeed(ctx context.Context, url string) ([]Item, error) {
-	data, _, err := get(ctx, url, 5<<20)
+	data, _, err := web.Get(ctx, url, 5<<20)
 	if err != nil {
 		return nil, err
 	}
@@ -92,7 +70,7 @@ func FetchFeed(ctx context.Context, url string) ([]Item, error) {
 	for _, it := range append(doc.Channel.Items, doc.RDFItems...) {
 		link := unwrapLink(firstNonEmpty(strings.TrimSpace(it.Link), it.GUID))
 		items = append(items, Item{
-			Title: clean(it.Title), Link: link, Summary: StripHTML(it.Description),
+			Title: clean(it.Title), Link: link, Summary: web.StripHTML(it.Description),
 			Source:    clean(firstNonEmpty(it.SourceName, it.BingSource, source)),
 			Published: parseTime(firstNonEmpty(it.PubDate, it.Date)),
 		})
@@ -106,7 +84,7 @@ func FetchFeed(ctx context.Context, url string) ([]Item, error) {
 			}
 		}
 		items = append(items, Item{
-			Title: clean(e.Title), Link: link, Summary: StripHTML(firstNonEmpty(e.Summary, e.Content)),
+			Title: clean(e.Title), Link: link, Summary: web.StripHTML(firstNonEmpty(e.Summary, e.Content)),
 			Source: clean(source), Published: parseTime(firstNonEmpty(e.Published, e.Updated)),
 		})
 	}
@@ -139,60 +117,6 @@ func parseTime(s string) time.Time {
 		}
 	}
 	return time.Time{}
-}
-
-var (
-	reScript = regexp.MustCompile(`(?is)<(script|style|noscript|svg|nav|footer|header|form)[^>]*>.*?</(script|style|noscript|svg|nav|footer|header|form)>`)
-	reBlock  = regexp.MustCompile(`(?i)</?(p|div|br|li|h[1-6]|tr|article|section)[^>]*>`)
-	reTag    = regexp.MustCompile(`(?s)<[^>]+>`)
-	reSpace  = regexp.MustCompile(`[ \t\r\f]+`)
-	reLines  = regexp.MustCompile(`\n\s*\n+`)
-)
-
-// StripHTML is a deliberately simple HTML→text pass: good enough to give a
-// small model the gist of an article without pulling in a DOM parser.
-func StripHTML(s string) string {
-	s = reScript.ReplaceAllString(s, " ")
-	s = reBlock.ReplaceAllString(s, "\n")
-	s = reTag.ReplaceAllString(s, " ")
-	s = html.UnescapeString(s)
-	s = reSpace.ReplaceAllString(s, " ")
-	s = reLines.ReplaceAllString(s, "\n\n")
-	return strings.TrimSpace(s)
-}
-
-// FetchArticle returns readable text from a page, or "" on any failure
-// (paywalls, JS-only sites); the feed summary is used instead.
-func FetchArticle(ctx context.Context, url string, max int) string {
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	data, ctype, err := get(ctx, url, 3<<20)
-	if err != nil || !strings.Contains(ctype, "html") {
-		return ""
-	}
-	page := string(data)
-	// Prefer <article> or <main> when present.
-	for _, tag := range []string{"article", "main"} {
-		if i := strings.Index(strings.ToLower(page), "<"+tag); i >= 0 {
-			if j := strings.LastIndex(strings.ToLower(page), "</"+tag+">"); j > i {
-				page = page[i:j]
-				break
-			}
-		}
-	}
-	text := StripHTML(page)
-	// Keep only paragraphs that look like prose.
-	var keep []string
-	for _, p := range strings.Split(text, "\n\n") {
-		if len(strings.Fields(p)) >= 12 {
-			keep = append(keep, strings.TrimSpace(p))
-		}
-	}
-	text = strings.Join(keep, "\n\n")
-	if r := []rune(text); len(r) > max {
-		text = string(r[:max])
-	}
-	return text
 }
 
 func clean(s string) string { return strings.Join(strings.Fields(html.UnescapeString(s)), " ") }

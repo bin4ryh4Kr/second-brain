@@ -2,8 +2,9 @@
 //
 // Server:
 //
-//	brain serve    run the API, agents and indexer
+//	brain serve    run the API, web app, agents and indexer
 //	brain reindex  rebuild the search index from the vault
+//	brain tls      make the HTTPS certificate (brain tls --dir /etc/brain/tls name-or-ip …)
 //
 // Client (talks to a running server; set BRAIN_SERVER / BRAIN_TOKEN):
 //
@@ -23,6 +24,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -38,8 +40,11 @@ import (
 	"github.com/secondbrain/server/internal/brain"
 	"github.com/secondbrain/server/internal/client"
 	"github.com/secondbrain/server/internal/index"
+	"github.com/secondbrain/server/internal/push"
+	"github.com/secondbrain/server/internal/tlsutil"
 	"github.com/secondbrain/server/internal/tui"
 	"github.com/secondbrain/server/internal/vault"
+	"github.com/secondbrain/server/internal/webui"
 )
 
 func env(key, def string) string {
@@ -66,6 +71,8 @@ func main() {
 		server(cmd, args)
 	case "tui", "capture", "ask", "search", "agents", "run", "models":
 		clientCmd(cmd, args)
+	case "tls":
+		tlsCmd(args)
 	case "version", "--version":
 		fmt.Println("brain", api.Version)
 	default:
@@ -88,6 +95,9 @@ func server(cmd string, args []string) {
 	whisperLang := fl.String("whisper-lang", env("BRAIN_WHISPER_LANG", "auto"), "spoken language: auto, en, nl, de …")
 	numCtx := fl.Int("num-ctx", envInt("BRAIN_NUM_CTX", 8192), "model context window (use 4096 on CPU-only servers)")
 	noAgents := fl.Bool("no-agents", env("BRAIN_NO_AGENTS", "") != "", "don't run scheduled agents")
+	tlsDir := fl.String("tls-dir", env("BRAIN_TLS_DIR", ""), "directory with server.crt/server.key (from `brain tls`); enables HTTPS")
+	tlsAddr := fl.String("tls-addr", env("BRAIN_TLS_ADDR", "0.0.0.0:7443"), "HTTPS listen address (when --tls-dir is set)")
+	publicURL := fl.String("public-url", env("BRAIN_PUBLIC_URL", ""), "how devices reach the web app, for links in notifications")
 	fl.Parse(args)
 
 	v, err := vault.Open(*vaultDir)
@@ -104,6 +114,7 @@ func server(cmd string, args []string) {
 	aiClient.SetModels("", *visionModel, "")
 	b := brain.New(v, ix, aiClient)
 	b.Audio = audio.New(*whisperBin, *whisperModel, env("BRAIN_FFMPEG", "ffmpeg"), *whisperLang)
+	b.PDFTool = env("BRAIN_PDFTOTEXT", "pdftotext")
 	// Models picked in the apps (saved in .brain/settings.json) win over flags.
 	if err := b.LoadSettings(); err != nil {
 		log.Printf("settings: %v", err)
@@ -123,6 +134,30 @@ func server(cmd string, args []string) {
 
 	if err := agents.Seed(b); err != nil {
 		log.Printf("seed: %v", err)
+	}
+	if err := agents.SeedUpgrades(b); err != nil {
+		log.Printf("seed: %v", err)
+	}
+	pushSvc, err := push.Open(b.StateDir())
+	if err != nil {
+		log.Printf("push notifications off: %v", err)
+	}
+	b.Notify = func(title, body, path string) {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		m := push.Message{Title: title, Body: body, Path: path}
+		if pushSvc != nil {
+			pushSvc.Send(ctx, m)
+		}
+		if topic := b.Settings().NotifyURL; topic != "" {
+			click := ""
+			if *publicURL != "" && path != "" {
+				click = strings.TrimRight(*publicURL, "/") + "/#/note/" + url.PathEscape(path)
+			}
+			if err := push.Ntfy(ctx, topic, m, click); err != nil {
+				log.Printf("ntfy: %v", err)
+			}
+		}
 	}
 	b.Start(ctx)
 	st := b.AIStatus(ctx)
@@ -145,24 +180,61 @@ func server(cmd string, args []string) {
 		}
 		log.Print("note: BRAIN_TOKEN not set; API is unauthenticated (localhost only)")
 	}
+	apiSrv := &api.Server{B: b, Agents: runner, Token: token, Push: pushSvc, Web: webui.Handler()}
+	if *tlsDir != "" {
+		apiSrv.CACert = filepath.Join(*tlsDir, tlsutil.CACert)
+	}
+	handler := apiSrv.Handler()
 	srv := &http.Server{
 		Addr:              *addr,
-		Handler:           (&api.Server{B: b, Agents: runner, Token: token}).Handler(),
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       60 * time.Second, // request bodies are small; chat streams are writes
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    64 << 10,
 	}
+	servers := []*http.Server{srv}
+	if *tlsDir != "" {
+		tlsSrv := &http.Server{Addr: *tlsAddr, Handler: handler, ReadHeaderTimeout: srv.ReadHeaderTimeout,
+			ReadTimeout: srv.ReadTimeout, IdleTimeout: srv.IdleTimeout, MaxHeaderBytes: srv.MaxHeaderBytes}
+		servers = append(servers, tlsSrv)
+		go func() {
+			log.Printf("HTTPS on https://%s (certificate in %s)", *tlsAddr, *tlsDir)
+			err := tlsSrv.ListenAndServeTLS(filepath.Join(*tlsDir, tlsutil.ServerCert), filepath.Join(*tlsDir, tlsutil.ServerKey))
+			if err != nil && err != http.ErrServerClosed {
+				log.Printf("HTTPS: %v", err)
+			}
+		}()
+	}
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		srv.Shutdown(shutdown)
+		for _, s := range servers {
+			s.Shutdown(shutdown)
+		}
 	}()
 	log.Printf("brain %s: vault %s, listening on http://%s", api.Version, v.Root, *addr)
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
+}
+
+// tlsCmd makes (or renews) the private CA and server certificate.
+func tlsCmd(args []string) {
+	fl := flag.NewFlagSet("tls", flag.ExitOnError)
+	dir := fl.String("dir", env("BRAIN_TLS_DIR", "/etc/brain/tls"), "where to write ca.crt, server.crt and server.key")
+	fl.Parse(args)
+	names := fl.Args()
+	if len(names) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: brain tls [--dir DIR] <name-or-ip> …   e.g. brain tls agentserver.netbird.cloud 100.102.37.152")
+		os.Exit(2)
+	}
+	if err := tlsutil.Init(*dir, names); err != nil {
+		log.Fatal(err)
+	}
+	fp, _ := tlsutil.Fingerprint(filepath.Join(*dir, tlsutil.CACert))
+	fmt.Printf("✓ certificate for %s in %s\n  CA fingerprint (SHA-256): %s\n", strings.Join(names, ", "), *dir, fp)
 }
 
 func clientCmd(cmd string, args []string) {
@@ -276,11 +348,14 @@ func usage() {
 
 server:  serve | reindex          (--vault, --addr, --ollama, --chat-model, --embed-model)
         (--vision-model, --whisper, --whisper-model, --whisper-lang, --num-ctx, --no-agents)
+        (--tls-dir, --tls-addr, --public-url)
+         tls [--dir DIR] <name-or-ip> …   make the HTTPS certificate
 client:  tui | capture | ask | search | agents | run | models   (--server, --token)
 
 env: BRAIN_VAULT BRAIN_ADDR BRAIN_TOKEN OLLAMA_URL BRAIN_CHAT_MODEL BRAIN_VISION_MODEL
      BRAIN_EMBED_MODEL BRAIN_NUM_CTX BRAIN_WHISPER BRAIN_WHISPER_MODEL BRAIN_WHISPER_LANG
-     BRAIN_FFMPEG BRAIN_NO_AGENTS BRAIN_SERVER
+     BRAIN_FFMPEG BRAIN_PDFTOTEXT BRAIN_NO_AGENTS BRAIN_TLS_DIR BRAIN_TLS_ADDR
+     BRAIN_PUBLIC_URL BRAIN_SERVER
 `)
 	os.Exit(2)
 }

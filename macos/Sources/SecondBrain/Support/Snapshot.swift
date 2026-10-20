@@ -17,15 +17,16 @@ enum Snapshot {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let state = AppState()
         state.overrideBase = base
+        state.overrideToken = ProcessInfo.processInfo.environment["BRAIN_SNAPSHOT_TOKEN"] ?? ""
         state.connected = true
-        await state.refresh()
+        await state.refresh() // also applies the server's theme
         state.chat = [
             ChatMessage(role: "user", content: "What did Oracle find this week?"),
             ChatMessage(role: "assistant", content: "## This week\n- **DeepSeek v4.1 Flash** shipped — see [[DeepSeek-v4.1-Flash-1017]].\n- Muse suggested a creator content kit.\n\n> Most actionable: test the new model for lead-gen copy.",
                         sources: [Source(path: "feed/2026-10-17 DeepSeek-v4.1-Flash-1017.md", title: "DeepSeek-v4.1-Flash-1017")]),
         ]
         let shots: [(String, NavSection, String?)] = [
-            ("1-dashboard", .dashboard, nil), ("2-chat", .chat, nil), ("3-notes", .feed, "feed/"),
+            ("1-dashboard", .dashboard, nil), ("1b-inbox", .inbox, nil), ("2-chat", .chat, nil), ("3-notes", .feed, "feed/"),
             ("4-agents", .agents, nil), ("5-graph", .graph, nil),
         ]
         for (name, section, _) in shots {
@@ -34,7 +35,7 @@ enum Snapshot {
             let host = NSHostingView(rootView: view)
             let win = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 1320, height: 860),
                                styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
-            win.appearance = NSAppearance(named: .darkAqua)
+            win.appearance = NSAppearance(named: Neon.palette.dark ? .darkAqua : .aqua)
             win.contentView = host
             win.orderBack(nil)
             try? await Task.sleep(for: .seconds(section == .graph ? 6 : 3))

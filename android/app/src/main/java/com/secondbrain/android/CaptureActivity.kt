@@ -17,11 +17,16 @@ import com.secondbrain.android.media.Media
 import com.secondbrain.android.ui.BrainTheme
 import com.secondbrain.android.ui.CaptureDialog
 
-/** Share-sheet target: shows the capture dialog prefilled with the shared text, photos or recordings. */
+/**
+ * Share-sheet target and the home-screen widget / quick-settings tile:
+ * shows the capture dialog, prefilled with whatever was shared. A shared
+ * web page is reduced to its link, which the server saves as a web clip.
+ */
 class CaptureActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val shared = sharedText(intent)
+        val shared = clipLink(sharedText(intent))
+        val voice = intent?.getBooleanExtra(EXTRA_VOICE, false) == true
         val uris = sharedUris(intent)
         setContent {
             BrainTheme {
@@ -40,6 +45,7 @@ class CaptureActivity : ComponentActivity() {
                         initial = shared,
                         source = "android-share",
                         initialAttachments = atts,
+                        autoRecord = voice,
                         onDismiss = { finish() },
                         onSaved = { note ->
                             Toast.makeText(this, "Saved to ${note.path}", Toast.LENGTH_SHORT).show()
@@ -49,6 +55,16 @@ class CaptureActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /** "Page title\nhttps://…" from a browser becomes just the link, so it's clipped. */
+    private fun clipLink(text: String): String {
+        val url = Regex("""https?://\S+""").find(text)?.value ?: return text
+        return if (text.replace(url, "").trim().length <= 160) url else text
+    }
+
+    companion object {
+        const val EXTRA_VOICE = "voice"
     }
 
     private fun sharedText(intent: Intent?): String {

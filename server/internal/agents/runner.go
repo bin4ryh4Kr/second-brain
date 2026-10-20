@@ -2,6 +2,7 @@ package agents
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"sort"
@@ -17,7 +18,8 @@ type Runner struct {
 	B *brain.Brain
 
 	mu      sync.Mutex
-	running map[string]bool
+	running map[string]bool // queued or running
+	active  string          // path of the agent holding the slot
 	// One agent at a time: a local model can only do one thing well at once,
 	// and parallel generations on an 8 GB machine just thrash memory.
 	slot chan struct{}
@@ -32,8 +34,15 @@ type Info struct {
 	Error   string `json:"error,omitempty"`
 	LastRun int64  `json:"last_run"`
 	NextRun int64  `json:"next_run"`
-	Running bool   `json:"running"`
+	Running bool   `json:"running"` // working now
+	Queued  bool   `json:"queued"`  // waiting for another agent to finish
 }
+
+// warning is a problem worth reporting that didn't stop the run, such as one
+// feed out of three failing. The run still counts as ok.
+type warning struct{ msg string }
+
+func (w warning) Error() string { return w.msg }
 
 // List returns every agent note, including ones with config errors so the
 // UI can show what's wrong.
@@ -53,13 +62,11 @@ func (r *Runner) List() []Info {
 		}
 		info.LastRun = r.B.Index.LastRun(info.Path)
 		if spec != nil && spec.Enabled {
-			info.NextRun = info.LastRun + int64(spec.Every.Seconds())
-			if info.LastRun == 0 {
-				info.NextRun = time.Now().Unix()
-			}
+			info.NextRun = spec.Next(info.LastRun, time.Now())
 		}
 		r.mu.Lock()
-		info.Running = r.running[info.Path]
+		info.Running = r.active == info.Path
+		info.Queued = r.running[info.Path] && !info.Running
 		r.mu.Unlock()
 		out = append(out, info)
 	}
@@ -105,6 +112,9 @@ func (r *Runner) RunNow(ctx context.Context, nameOrPath string) error {
 			if a.Running {
 				return fmt.Errorf("%s is already running", a.Name)
 			}
+			if a.Queued {
+				return fmt.Errorf("%s is already queued; it runs when the current agent finishes", a.Name)
+			}
 			go r.run(context.WithoutCancel(ctx), a.Spec)
 			return nil
 		}
@@ -133,7 +143,7 @@ func (r *Runner) run(ctx context.Context, s *Spec) {
 		log.Printf("agent %s: %v", s.Name, err)
 		return
 	}
-	r.B.Events.Publish(brain.Event{Type: "run", Data: map[string]any{"agent": s.Name, "status": "running"}})
+	r.B.Events.Publish(brain.Event{Type: "run", Data: map[string]any{"agent": s.Name, "status": "queued"}})
 
 	select {
 	case r.slot <- struct{}{}:
@@ -141,7 +151,17 @@ func (r *Runner) run(ctx context.Context, s *Spec) {
 		r.B.Index.FinishRun(id, "error", "cancelled before it started (server shutting down)", nil)
 		return
 	}
-	defer func() { <-r.slot }()
+	r.mu.Lock()
+	r.active = s.Path
+	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		r.active = ""
+		r.mu.Unlock()
+		<-r.slot
+	}()
+	r.B.Index.BeginRun(id)
+	r.B.Events.Publish(brain.Event{Type: "run", Data: map[string]any{"agent": s.Name, "status": "running"}})
 
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
@@ -154,8 +174,14 @@ func (r *Runner) run(ctx context.Context, s *Spec) {
 		outputs, err = r.muse(ctx, s)
 	case Prompt:
 		outputs, err = r.prompt(ctx, s)
+	case Briefing:
+		outputs, err = r.briefing(ctx, s)
 	}
 	status, msg := "ok", fmt.Sprintf("%d note(s) in %s", len(outputs), time.Since(start).Round(time.Second))
+	var w warning
+	if errors.As(err, &w) {
+		msg, err = msg+" · "+w.msg, nil
+	}
 	if err != nil {
 		status, msg = "error", err.Error()
 		if len(outputs) > 0 {
@@ -165,6 +191,14 @@ func (r *Runner) run(ctx context.Context, s *Spec) {
 	log.Printf("agent %s: %s: %s", s.Name, status, msg)
 	r.B.Index.FinishRun(id, status, msg, outputs)
 	r.B.Events.Publish(brain.Event{Type: "run", Data: map[string]any{"agent": s.Name, "status": status, "message": msg}})
+	switch {
+	case status == "error":
+		r.B.NotifyUser(s.Name+" failed", msg, s.Path)
+	case s.Kind == Briefing && len(outputs) > 0:
+		r.B.NotifyUser("Your briefing is ready", "Today's summary from your second brain.", outputs[0])
+	case len(outputs) > 0:
+		r.B.NotifyUser(fmt.Sprintf("%s: %d new note(s)", s.Name, len(outputs)), r.B.Index.Title(outputs[0]), outputs[0])
+	}
 }
 
 func (r *Runner) write(s *Spec, title string, tags []string, meta map[string]any, body string) (string, error) {

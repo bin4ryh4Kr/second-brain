@@ -8,6 +8,37 @@ import (
 	"github.com/secondbrain/server/internal/vault"
 )
 
+// briefingAgent is seeded into every vault, new or upgraded: it only reads
+// the user's own notes, so it's useful before it's configured.
+var briefingAgent = &vault.Note{
+	Path: "agents/Daily Briefing.md", Title: "Daily Briefing", Tags: []string{"agent"},
+	Meta: map[string]any{"kind": "briefing", "at": "07:00", "enabled": true},
+	Body: `Briefing agent. Every morning at the time above, writes one "Today" note in daily/ with what came in
+since yesterday (research, ideas, clips, email), what's waiting in the inbox and your open tasks.
+
+Standing instructions:
+- Keep it short enough to read in two minutes.
+- Put anything with a deadline or a waiting customer at the top.
+`,
+}
+
+// SeedUpgrades adds agents introduced after the vault was created, once:
+// deleting one afterwards is respected.
+func SeedUpgrades(b *brain.Brain) error {
+	marker := filepath.Join(b.StateDir(), "seeded-briefing")
+	if _, err := os.Stat(marker); err == nil {
+		return nil
+	}
+	if _, err := b.Vault.Read(briefingAgent.Path); err != nil {
+		n := *briefingAgent
+		if err := b.Save(&n); err != nil {
+			return err
+		}
+	}
+	os.MkdirAll(b.StateDir(), 0o755)
+	return os.WriteFile(marker, []byte("1\n"), 0o644)
+}
+
 // Seed writes starter agents and a welcome note into an empty vault.
 func Seed(b *brain.Brain) error {
 	if _, err := os.Stat(filepath.Join(b.Vault.Root, "agents")); err == nil {

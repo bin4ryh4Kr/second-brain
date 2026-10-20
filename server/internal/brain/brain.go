@@ -16,13 +16,23 @@ import (
 )
 
 type Brain struct {
-	Vault  *vault.Vault
-	Index  *index.Index
-	AI     *ai.Client
-	Audio  *audio.Transcriber // nil when transcription isn't set up
-	Events *Hub
+	Vault *vault.Vault
+	Index *index.Index
+	AI    *ai.Client
+	Audio *audio.Transcriber // nil when transcription isn't set up
+	// PDFTool is poppler's pdftotext; "" means look it up on PATH.
+	PDFTool string
+	Events  *Hub
 
 	mediaQ chan mediaJob // images and recordings waiting for a description or transcript
+	bgQ    chan bgJob    // other model work: web clips, PDFs, inbox triage, email summaries
+
+	settings settingsStore
+	email    emailStore
+
+	// Notify, if set, is told about finished agent runs and new briefings
+	// (Web Push and ntfy, wired up in main).
+	Notify func(title, body, path string)
 
 	embedQ    chan string
 	pendingMu sync.Mutex
@@ -34,8 +44,13 @@ type Brain struct {
 }
 
 func New(v *vault.Vault, ix *index.Index, c *ai.Client) *Brain {
+	// Settings start from the client's models (flags and environment);
+	// LoadSettings then applies choices saved from the apps.
+	st := DefaultSettings()
+	st.ChatModel, st.VisionModel, _ = c.Models()
 	return &Brain{Vault: v, Index: ix, AI: c, Events: NewHub(), embedQ: make(chan string, 4096), pending: map[string]bool{},
-		mediaQ: make(chan mediaJob, 256)}
+		mediaQ: make(chan mediaJob, 256), bgQ: make(chan bgJob, 1024), settings: settingsStore{cur: st},
+		email: emailStore{poke: make(chan struct{}, 1)}}
 }
 
 // Start runs background work: an initial sync, a periodic rescan for files
@@ -44,6 +59,9 @@ func (b *Brain) Start(ctx context.Context) {
 	b.Sync()
 	go b.embedLoop(ctx)
 	go b.mediaLoop(ctx)
+	go b.bgLoop(ctx)
+	go b.backupLoop(ctx)
+	go b.emailLoop(ctx)
 	go func() {
 		t := time.NewTicker(30 * time.Second)
 		defer t.Stop()
@@ -102,11 +120,49 @@ func (b *Brain) Delete(path string) error {
 	return nil
 }
 
+// Move renames a note (e.g. out of inbox/ when it's sorted). Links to it by
+// [[name]] keep working as long as the file name stays the same.
+func (b *Brain) Move(from, to string, edit func(*vault.Note)) (*vault.Note, error) {
+	n, err := b.Vault.Read(from)
+	if err != nil {
+		return nil, err
+	}
+	if to != from {
+		to = b.Vault.Unique(to)
+	}
+	n.Path = to
+	if edit != nil {
+		edit(n)
+	}
+	if err := b.Save(n); err != nil {
+		return nil, err
+	}
+	if to != from {
+		if err := b.Delete(from); err != nil {
+			return n, err
+		}
+	}
+	return n, nil
+}
+
+// notify tells the user's devices about something worth a glance.
+func (b *Brain) notify(title, body, path string) {
+	if b.Notify != nil {
+		go b.Notify(title, body, path)
+	}
+}
+
+// NotifyUser is notify for other packages (agents).
+func (b *Brain) NotifyUser(title, body, path string) { b.notify(title, body, path) }
+
 // Capture stores raw text in inbox/ — the fast path for phones, the menu bar
 // and the terminal.
 func (b *Brain) Capture(text, source string) (*vault.Note, error) {
 	now := time.Now()
 	text = strings.TrimSpace(text)
+	if IsURL(text) {
+		return b.Clip(text, source)
+	}
 	title := firstLine(text, 60)
 	if title == "" {
 		title = "Capture " + now.Format("2006-01-02 15:04")
@@ -121,7 +177,11 @@ func (b *Brain) Capture(text, source string) (*vault.Note, error) {
 	if source != "" {
 		n.Meta["source"] = source
 	}
-	return n, b.Save(n)
+	if err := b.Save(n); err != nil {
+		return nil, err
+	}
+	b.QueueTriage(n.Path)
+	return n, nil
 }
 
 func firstLine(s string, max int) string {

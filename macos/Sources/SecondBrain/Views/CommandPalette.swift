@@ -38,7 +38,7 @@ struct CommandPalette: View {
             }
         } + state.agents.map { a in
             Item(id: "run-\(a.path)", icon: "play.fill", color: Neon.violet, title: "Run \(a.name)",
-                 detail: a.running ? "running…" : "last \(relative(a.lastRun))", kind: "RUN") {
+                 detail: a.running ? "running…" : a.queued == true ? "queued…" : "last \(relative(a.lastRun))", kind: "RUN") {
                 state.perform { try await state.api.runAgent(a.path) }; dismiss()
             }
         }

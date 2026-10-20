@@ -31,6 +31,7 @@ type Client struct {
 	chatModel   string // e.g. qwen3:4b-instruct
 	visionModel string // "" = use the chat model if it can see
 	embedModel  string // e.g. nomic-embed-text
+	agentModel  string // background writing (agents, triage, email); "" = chat model
 
 	capsMu sync.Mutex
 	caps   map[string][]string // model → capabilities, from /api/show
@@ -90,6 +91,23 @@ func (c *Client) SetModels(chat, vision, embed string) {
 		c.embedModel = embed
 	}
 	c.visionModel = vision
+}
+
+// SetAgentModel picks the model for background work; "" means the chat model.
+func (c *Client) SetAgentModel(m string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.agentModel = m
+}
+
+// AgentModel is the model background work uses.
+func (c *Client) AgentModel() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.agentModel != "" {
+		return c.agentModel
+	}
+	return c.chatModel
 }
 
 func (c *Client) post(ctx context.Context, path string, body any) (*http.Response, error) {
@@ -169,18 +187,28 @@ func EmbedPrefixes(model string) (doc, query string) {
 // Conversations that carry images go to the vision model.
 func (c *Client) Chat(ctx context.Context, msgs []Message, onDelta func(string)) (string, error) {
 	model, _, _ := c.Models()
+	return c.chat(ctx, model, msgs, 0, onDelta)
+}
+
+// chat sends msgs to model (or the vision model, if they carry images).
+// maxTokens > 0 caps the reply length, which bounds how long a CPU spends.
+func (c *Client) chat(ctx context.Context, model string, msgs []Message, maxTokens int, onDelta func(string)) (string, error) {
 	if hasImages(msgs) {
 		var err error
 		if model, err = c.VisionModel(ctx); err != nil {
 			return "", err
 		}
 	}
+	opts := map[string]any{"num_ctx": c.numCtx(), "temperature": 0.4}
+	if maxTokens > 0 {
+		opts["num_predict"] = maxTokens
+	}
 	resp, err := c.post(ctx, "/api/chat", map[string]any{
 		"model":    model,
 		"messages": msgs,
 		"stream":   true,
 		"think":    false,
-		"options":  map[string]any{"num_ctx": c.numCtx(), "temperature": 0.4},
+		"options":  opts,
 		// Keep the model warm between agent runs, but free RAM eventually.
 		"keep_alive": "10m",
 	})
@@ -223,9 +251,10 @@ func (c *Client) Chat(ctx context.Context, msgs []Message, onDelta func(string))
 	return StripThink(full.String()), nil
 }
 
-// Complete is a non-streaming convenience wrapper for agents.
-func (c *Client) Complete(ctx context.Context, system, prompt string) (string, error) {
-	return c.Chat(ctx, []Message{{Role: "system", Content: system}, {Role: "user", Content: prompt}}, nil)
+// Complete is a non-streaming call for background work (agents, triage,
+// email). It uses the agent model, and maxTokens > 0 caps the reply.
+func (c *Client) Complete(ctx context.Context, system, prompt string, maxTokens int) (string, error) {
+	return c.chat(ctx, c.AgentModel(), []Message{{Role: "system", Content: system}, {Role: "user", Content: prompt}}, maxTokens, nil)
 }
 
 func hasImages(msgs []Message) bool {
@@ -358,7 +387,7 @@ func (c *Client) Ping(ctx context.Context) error {
 		have[strings.TrimSuffix(m.Name, ":latest")] = true
 	}
 	chat, vision, embed := c.Models()
-	for _, want := range []string{chat, embed, vision} {
+	for _, want := range []string{chat, embed, vision, c.AgentModel()} {
 		if want != "" && !have[want] {
 			return fmt.Errorf("ollama model %q not installed (run: ollama pull %s)", want, want)
 		}
